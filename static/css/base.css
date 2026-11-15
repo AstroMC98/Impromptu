@@ -133,6 +133,8 @@
   .chip.dashed { box-shadow: none; outline: 1.5px dashed var(--line-2); outline-offset: -1.5px; }
   .chip.tag { font-size: 13px; }
   .chip[aria-pressed="true"] { background: var(--pri); color: var(--on-pri); box-shadow: none; }
+  .lang-other { margin-top: 10px; max-width: 420px; }
+  .lang-other[hidden] { display: none; }
 
   /* ---- pills: status in words; a lamp dot says how urgent ------------------------------- */
   .pill {

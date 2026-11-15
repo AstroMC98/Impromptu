@@ -1,6 +1,9 @@
-// /memo — a voice memo in, a finished episode out. Record one here, or upload one
-// from your phone's voice memos app; pick a length and the music; send it. What
-// happens next shows on the pod's own page (views/memo-status.js).
+// /memo — a voice memo in, a finished episode out. Record one here, or upload one from
+// your phone's voice memos app. What will be made of it is a sentence on the stage card
+// ("A 15-minute episode in the memo's language, in a format picked from what you said…")
+// whose words are the settings, each opening its control in a sheet (the same pattern as
+// views/create.js). Setups ("Make it like"): last time, or ones you kept (/api/memosetups).
+// What happens after sending shows on the pod's own page (views/memo-status.js).
 import { api } from "../api.js";
 import { MemoRecorder, extensionFor, recordingSupported } from "../audio/recorder.js";
 import { material } from "../components.js";
@@ -9,12 +12,18 @@ import { icon } from "../icons.js";
 import { albumChips, introRow, lengthChip, musicCards, newAlbumSheet, shareWith, visibilityCards } from "../pod-options.js";
 import { fillRing, ring } from "../ring.js";
 import { navigate } from "../router.js";
+import { mountLanguage } from "../language.js";
 import { loginPath, session } from "../session.js";
 import { applyAccent } from "../theme.js";
-import { fmtTime, store as local } from "../util.js";
+import { confirmSheet, openSheet } from "../ui.js";
+import { fmtTime, store as local, toast } from "../util.js";
 import { appHeader, bindHeader, templateCard } from "./library.js";
 
 const LENGTHS = [5, 10, 15];
+const PANEL_TITLE = {
+  min: "How long?", format: "Format", music: "Theme music", review: "Before it's recorded", lang: "Language",
+  vis: "Who can listen?", more: "Intro, album, tags and credit",
+};
 const AUDIO_EXT = /\.(m4a|mp3|wav|webm|ogg|oga|opus|flac|aac|aiff?)$/i;
 
 export async function memoView(root) {
@@ -37,8 +46,10 @@ export async function memoView(root) {
     albums: [],
     useIntro: true,
     sending: false,
+    like: "",            // what the sentence was made like: "last" | "setup:<id>" | ""
+    likeCfg: "",         // that setup as it was brought in, to tell when it has been edited
   };
-  const data = { connections: [], albums: [], music: [], intro: null };
+  const data = { connections: [], albums: [], music: [], intro: null, setups: [] };
   let recorder = null;
 
   applyAccent(document.documentElement, "#2E6F9E");
@@ -55,46 +66,49 @@ export async function memoView(root) {
       <section class="card recorder" style="--gel:#FFB257" aria-label="Your memo" data-recorder></section>
       <input type="file" accept="audio/*,.m4a,.mp3,.wav,.webm,.ogg,.flac,.aac" data-file hidden>
 
-      <h2 class="create-h2">How long?</h2>
-      <div class="len-chips" role="group" aria-label="Length" data-lengths></div>
+      <p class="field-label like-label" id="like-label" data-like-label hidden>Make it like</p>
+      <div class="like-row" role="group" aria-labelledby="like-label" data-like></div>
 
-      <h2 class="create-h2">Theme music</h2>
-      <div class="radio-cards" role="radiogroup" aria-label="Theme music" data-music></div>
+      <!-- every setting's control, out of sight until its word is tapped (openPanel) -->
+      <div data-panels hidden>
+        <section class="set-panel" data-panel="min"><div class="len-chips" role="group" aria-label="Length" data-lengths></div></section>
+        <section class="set-panel" data-panel="music"><div class="radio-cards" role="radiogroup" aria-label="Theme music" data-music></div></section>
+        <section class="set-panel" data-panel="format">
+          <p class="muted small">Leave it on Auto and the format, and its hosts, are picked from what you said.</p>
+          <div class="tpl-grid" data-formats></div>
+        </section>
+        <section class="set-panel" data-panel="review">
+          <button type="button" role="switch" class="radio-card research-card" data-review aria-checked="false">
+            <span class="radio-dot" aria-hidden="true"></span>
+            <span class="radio-text"><span class="radio-title">${icon("note", 16)} Review the outline first</span>
+              <span class="radio-desc">See what was heard, what the research found and the plan, and change it, before it's recorded.
+                Credits are used when you press Produce.</span></span>
+          </button>
+        </section>
+        <section class="set-panel" data-panel="vis">
+          <div class="radio-cards" role="radiogroup" aria-label="Who can listen" data-visibility></div>
+          <div data-share-with></div>
+        </section>
+        <section class="set-panel" data-panel="lang"><div data-language></div></section>
+        <section class="set-panel" data-panel="more">
+          <p class="field-label">Intro</p>
+          <div data-intro></div>
+          <p class="field-label">Album</p>
+          <div class="chips" data-albums role="group" aria-label="Albums"></div>
+          <label class="field-label" for="memo-tags">Tags</label>
+          <input id="memo-tags" class="field pill-field tags-field" maxlength="300" placeholder="Tags, separated by commas: ideas, cities">
+          <label class="field-label" for="memo-credit">Credit the memo to</label>
+          <input id="memo-credit" class="field" maxlength="40" placeholder="${session.me.name.split(" ")[0]}">
+        </section>
+      </div>
 
-      <h2 class="create-h2">Format <span class="faint small">optional</span></h2>
-      <div class="tpl-row" data-formats></div>
-
-      <h2 class="create-h2">Intro</h2>
-      <div data-intro></div>
-
-      <h2 class="create-h2">Before it's recorded <span class="faint small">optional</span></h2>
-      <button type="button" role="switch" class="radio-card research-card" data-review aria-checked="false">
-        <span class="radio-dot" aria-hidden="true"></span>
-        <span class="radio-text"><span class="radio-title">${icon("note", 16)} Review the outline first</span>
-          <span class="radio-desc">See what was heard, what the research found and the plan, and change it, before it's recorded.
-            Credits are used when you press Produce.</span></span>
-      </button>
-
-      <h2 class="create-h2">Who can listen?</h2>
-      <div class="radio-cards" role="radiogroup" aria-label="Who can listen" data-visibility></div>
-      <div data-share-with></div>
-
-      <h2 class="create-h2">Album and tags <span class="faint small">optional</span></h2>
-      <div class="chips" data-albums role="group" aria-label="Albums"></div>
-      <label class="sr-only" for="memo-tags">Tags</label>
-      <input id="memo-tags" class="field pill-field tags-field" maxlength="300" placeholder="Tags, separated by commas: ideas, cities">
-
-      <details class="more-options">
-        <summary>More options</summary>
-        <label class="field-label" for="memo-credit">Credit the memo to</label>
-        <input id="memo-credit" class="field" maxlength="40" placeholder="${session.me.name.split(" ")[0]}">
-        <label class="field-label" for="memo-language">Language</label>
-        <input id="memo-language" class="field" maxlength="60" placeholder="The one you speak in the memo">
-      </details>
-
-      <p class="error" role="alert" data-error></p>
       <aside class="create-side" aria-label="Your episode">
-        <div class="intro-stage stage cstage memo-stage" data-stage aria-live="polite"></div>
+        <div class="intro-stage stage cstage memo-stage sent-card" data-stage aria-live="polite"></div>
+        <div class="sent-links">
+          <button type="button" class="btn link" data-open="more">Intro, album, tags and credit</button>
+          <button type="button" class="btn link" data-setups>Keep as a setup</button>
+        </div>
+        <p class="error" role="alert" data-error></p>
         <div class="go-bar">
           <p class="cost" data-cost></p>
           <button class="btn white big block go" type="button" data-go></button>
@@ -103,7 +117,19 @@ export async function memoView(root) {
     </main>`);
   root.append(el);
   const offHead = bindHeader(el);
-  const $ = (s) => el.querySelector(s);
+  // A control may be in the page or, while its sheet is open, in the sheet: remember where each is.
+  const found = new Map();
+  const $ = (s) => {
+    let n = found.get(s);
+    if (!n?.isConnected) {
+      n = el.querySelector(s) || document.querySelector(`.set-sheet ${s}`);
+      if (n) found.set(s, n);
+    }
+    return n;
+  };
+  const panels = Object.fromEntries([...el.querySelectorAll("[data-panel]")].map((n) => [n.dataset.panel, n]));
+  const lang = mountLanguage($("[data-language]"), { value: "", auto: "Same as the memo" });
+  lang.onChange = () => renderStage();
   const setError = (msg) => { $("[data-error]").textContent = msg || ""; };
 
   // ---- the recording -------------------------------------------------------------------
@@ -227,12 +253,52 @@ export async function memoView(root) {
   // ---- the rest of the choices ------------------------------------------------------------
 
   const cost = () => session.cost(state.minutes) + (state.music === "generate" ? session.options.music?.credits || 0 : 0);
-  // The episode before it exists: whether there's a memo yet, and what will be made of it.
+  // ---- setups: the whole sentence, kept or brought in ---------------------------------
+
+  /** What to make of a memo, as /api/memosetups keeps it. */
+  const config = () => ({
+    minutes: state.minutes, music: state.music, template: state.template || "", review: state.review,
+    language: lang.value || "", visibility: state.visibility,
+  });
+  let lastTime = "";
+  const applyConfig = (c) => {
+    state.minutes = LENGTHS.includes(c.minutes) ? c.minutes : 15;
+    state.music = ["auto", "none", "generate"].includes(c.music) || data.music.some((m) => m.id === c.music) ? c.music : "auto";
+    state.template = c.template && session.template(c.template) ? c.template : null;
+    state.review = Boolean(c.review);
+    state.visibility = c.visibility || "private";
+    lang.set(c.language || "");
+    renderFormats();
+    renderReview();
+    renderVisibility();
+    renderLengths();
+    renderMusic();
+  };
+  const madeLike = (key) => {
+    state.like = key;
+    state.likeCfg = JSON.stringify(config());
+    renderLike();
+  };
+  const renderLike = () => {
+    const edited = state.like && state.likeCfg !== JSON.stringify(config());
+    const chip = (key, label) => html`<button type="button" class="chip" data-like-pick="${key}"
+      aria-pressed="${String(state.like === key)}">${label}${state.like === key && edited ? ", edited" : ""}</button>`;
+    $("[data-like-label]").hidden = !lastTime && !data.setups.length;
+    setHtml($("[data-like]"), html`${lastTime ? chip("last", "Last time") : ""}${data.setups.map((s) => chip(`setup:${s.id}`, s.name))}`);
+  };
+
+  // The episode before it exists: whether there's a memo yet, and what will be made of it,
+  // as a sentence. Each highlighted word is a setting, and opens it.
   const renderStage = () => {
+    renderLike();
     const t = state.template ? session.template(state.template) : null;
     const rec = recorder && ["recording", "paused", "stopping"].includes(recorder.state);
     const music = state.music === "none" ? "no music" : state.music === "generate" ? "original music"
-      : data.music.find((m) => m.id === state.music) ? "your theme" : "studio theme";
+      : data.music.find((m) => m.id === state.music) ? "your theme" : "a studio theme";
+    const shared = state.sharedWith.length;
+    const heard = state.visibility === "public" ? "everyone" : state.visibility === "connections" ? "your connections"
+      : shared ? `you and ${shared} connection${shared === 1 ? "" : "s"}` : "only you";
+    const tok = (panel, text) => html`<span role="button" tabindex="0" class="sent-tok" data-open="${panel}">${text}</span>`;
     const box = $("[data-stage]");
     applyAccent(box, t?.accent || "#B5521C");
     setHtml(box, html`
@@ -240,12 +306,82 @@ export async function memoView(root) {
       <span class="intro-air"><i aria-hidden="true"></i>Your episode</span>
       <div class="col cstage-names"><strong class="pstage-name">${state.memo ? "Memo ready" : rec ? "Recording…" : "Waiting for your memo"}</strong>
         <span class="pstage-facts">${state.memo ? `${state.memo.seconds ? `${fmtTime(state.memo.seconds)} of you talking` : state.memo.name}` : "Record it here, or upload one"}</span></div>
-      <ol class="bstage-run">
-        <li><b>1</b>${t ? t.label : "A format picked from what you said"}</li>
-        <li><b>2</b>${state.minutes} minutes, ${music}</li>
-        <li><b>3</b>${state.review ? "You check the outline first" : "Recorded straight through"}</li>
-      </ol>`);
+      <p class="sentence">A ${tok("min", `${state.minutes}-minute`)} episode in ${tok("lang", lang.value || "the memo's language")},
+        in ${tok("format", t ? `the ${t.label} format` : "a format picked from what you said")}, with ${tok("music", music)}.
+        ${tok("review", state.review ? "You check the outline first" : "It's recorded straight through")} and ${tok("vis", heard)} can listen.</p>`);
   };
+
+  // A word's control, in a sheet: the page's own panel, lifted in and put back.
+  let open = null;
+  const openPanel = (key) => {
+    const panel = panels[key];
+    if (!panel || open) return;
+    const body = document.createElement("div");
+    body.className = "set-sheet";
+    body.append(panel);
+    const done = document.createElement("button");
+    done.type = "button";
+    done.className = "btn white big block";
+    done.dataset.close = "";
+    done.textContent = "Done";
+    body.append(done);
+    body.addEventListener("click", onClick);
+    const sheet = openSheet({
+      title: PANEL_TITLE[key], body,
+      onClose: () => {
+        open = null;
+        renderStage();
+        setTimeout(() => { if (panel.parentNode === body) $("[data-panels]").append(panel); }, 320);
+      },
+    });
+    open = { key, sheet };
+  };
+  const shut = () => open?.sheet.close();
+
+  function setupsSheet() {
+    const body = document.createElement("div");
+    body.className = "stack";
+    const draw = () => setHtml(body, html`
+      <form class="stack" data-keep>
+        <label class="field-label" for="setup-name">Keep what's on screen as</label>
+        <input id="setup-name" class="field" maxlength="40" required placeholder="Walk-and-talk, short">
+        <p class="faint small">It keeps the length, format, music, whether you review the outline, the language and who can listen. The memo stays out.</p>
+        <p class="error" role="alert" data-error></p>
+        <button class="btn white big block" type="submit">Keep setup</button>
+      </form>
+      ${data.setups.length ? html`<p class="field-label">Your setups</p>
+        <ul class="setup-list">${data.setups.map((s) => html`<li><span>${s.name}</span>
+          <button type="button" class="btn link danger-text" data-drop="${s.id}">Delete</button></li>`)}</ul>` : ""}`);
+    draw();
+    const sheet = openSheet({ title: "Setups", body });
+    body.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      try {
+        const kept = await api.create("memosetups", { name: body.querySelector("#setup-name").value.trim(), ...config() });
+        data.setups.push(kept);
+        madeLike(`setup:${kept.id}`);
+        sheet.close();
+        toast(`${kept.name} is in your setups.`);
+      } catch (err) {
+        body.querySelector("[data-error]").textContent = err.message;
+      }
+    });
+    body.addEventListener("click", async (e) => {
+      const drop = e.target.closest("[data-drop]");
+      const s = drop && data.setups.find((x) => x.id === drop.dataset.drop);
+      if (!s || !(await confirmSheet({ title: `Delete ${s.name}?`, message: "Episodes you made with it aren't affected.", confirm: "Delete", danger: true }))) return;
+      try {
+        await api.remove("memosetups", s.id);
+        data.setups = data.setups.filter((x) => x.id !== s.id);
+        if (state.like === `setup:${s.id}`) state.like = "";
+        draw();
+        renderLike();
+      } catch (err) {
+        toast(err.message);
+      }
+    });
+  }
+
   const renderCost = () => {
     renderStage();
     const c = cost();
@@ -285,14 +421,25 @@ export async function memoView(root) {
   const renderVisibility = () => {
     setHtml($("[data-visibility]"), visibilityCards(state.visibility));
     setHtml($("[data-share-with]"), shareWith(state.visibility, data.connections, state.sharedWith));
+    renderStage();
   };
   const renderAlbums = () => setHtml($("[data-albums]"), albumChips(data.albums, state.albums));
 
   // ---- events -----------------------------------------------------------------------------
 
-  el.addEventListener("click", (e) => {
+  function onClick(e) {
     const t = e.target;
-    if (t.closest("[data-rec-start]")) startRecording();
+    const like = t.closest("[data-like-pick]");
+    if (t.closest("[data-open]")) openPanel(t.closest("[data-open]").dataset.open);
+    else if (like) {
+      const key = like.dataset.likePick;
+      const cfg = key === "last" ? JSON.parse(lastTime) : data.setups.find((s) => `setup:${s.id}` === key);
+      if (cfg) {
+        applyConfig(cfg);
+        madeLike(key);
+      }
+    } else if (t.closest("[data-setups]")) setupsSheet();
+    else if (t.closest("[data-rec-start]")) startRecording();
     else if (t.closest("[data-rec-pause]")) {
       if (recorder.state === "paused") recorder.resume(); else recorder.pause();
       renderRecorder();
@@ -306,13 +453,16 @@ export async function memoView(root) {
     else if (t.closest("[data-min]")) {
       state.minutes = Number(t.closest("[data-min]").dataset.min);
       renderLengths();
-    } else if (t.closest("[data-music]")) {
-      state.music = t.closest("[data-music]").dataset.music;
+      shut();
+    } else if (t.closest("button[data-music]")) {
+      state.music = t.closest("button[data-music]").dataset.music;
       renderMusic();
+      shut();
     } else if (t.closest("[data-template]")) {
       state.template = t.closest("[data-template]").dataset.template || null;
       renderFormats();
       renderStage();
+      shut();
     } else if (t.closest("[data-use-intro]")) {
       state.useIntro = !state.useIntro;
       renderIntro();
@@ -339,6 +489,14 @@ export async function memoView(root) {
         renderAlbums();
       });
     } else if (t.closest("[data-go]")) submit();
+  }
+  el.addEventListener("click", onClick);
+  // a word of the sentence is a button: Enter and Space open it
+  el.addEventListener("keydown", (e) => {
+    if ((e.key === "Enter" || e.key === " ") && e.target.matches?.(".sent-tok")) {
+      e.preventDefault();
+      openPanel(e.target.dataset.open);
+    }
   });
   $("[data-file]").addEventListener("change", (e) => {
     const file = e.target.files[0];
@@ -368,7 +526,7 @@ export async function memoView(root) {
       use_show_intro: state.useIntro, visibility: state.visibility,
       shared_with: state.visibility === "private" ? state.sharedWith : [], album_ids: state.albums,
       tags: $("#memo-tags").value.split(",").map((x) => x.trim()).filter(Boolean),
-      credit_as: $("#memo-credit").value.trim(), language: $("#memo-language").value.trim(),
+      credit_as: $("#memo-credit").value.trim(), language: lang.value,
       client_duration_s: Number.isFinite(state.memo.seconds) && state.memo.seconds > 0 ? Math.round(state.memo.seconds) : null,
     }));
     local.set("gp_memo", { minutes: state.minutes, review: state.review, visibility: state.visibility });
@@ -394,12 +552,18 @@ export async function memoView(root) {
   renderAlbums();
   renderIntro();
   renderMusic();
-  const [conns, albums, music, intro] = await Promise.all([
+  if (saved.minutes) {              // you've made one before: this is that setup
+    lastTime = JSON.stringify(config());
+    madeLike("last");
+  }
+  const [setups, conns, albums, music, intro] = await Promise.all([
+    api.list("memosetups").catch(() => ({ items: [] })),
     api.connections().catch(() => ({ connected: [] })),
     api.albums().catch(() => ({ albums: [] })),
     api.myMusic().catch(() => ({ music: [] })),
     api.showIntro().catch(() => ({ intro: null })),
   ]);
+  data.setups = setups.items || [];
   data.connections = conns.connected;
   data.albums = albums.albums;
   data.music = music.music;
@@ -410,6 +574,7 @@ export async function memoView(root) {
   renderMusic();
   return {
     unmount() {
+      shut();
       offHead();
       removeEventListener("beforeunload", guard);
       recorder?.cancel();

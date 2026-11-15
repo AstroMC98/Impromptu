@@ -26,7 +26,7 @@ export const VISIBILITY = [
 
 function radioCard(attr, value, checked, title, desc) {
   return html`
-    <button type="button" role="radio" class="radio-card" ${attr}="${value}" aria-checked="${checked}">
+    <button type="button" role="radio" class="radio-card" ${attr}="${value}" aria-checked="${checked ? "true" : "false"}">
       <span class="radio-dot" aria-hidden="true"></span>
       <span class="radio-text"><span class="radio-title">${title}</span><span class="radio-desc">${desc}</span></span>
     </button>`;
@@ -35,6 +35,17 @@ function radioCard(attr, value, checked, title, desc) {
 export function visibilityCards(visibility) {
   return html`${VISIBILITY.map(([id, title, ic, desc]) =>
     radioCard("data-vis", id, visibility === id, html`${icon(ic, 16)} ${title}`, desc))}`;
+}
+
+// How the hosts talk about the subject, whatever the style: as people who know it, or as
+// people who read about it like anyone else. ([data-stance] in the view.)
+export const STANCES = [
+  ["expert", "Experts", "They know the subject and speak with authority."],
+  ["regular", "Regular people", "They read about it like anyone else: reactions, opinions, their own lives."],
+];
+
+export function stanceCards(stance) {
+  return html`${STANCES.map(([id, title, desc]) => radioCard("data-stance", id, stance === id, title, desc))}`;
 }
 
 /** For a private pod: which of your connections can hear it too. */

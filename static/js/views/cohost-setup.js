@@ -1,7 +1,9 @@
-// /cohost — set up a live call with an AI co-host: what you'll talk about, who
-// your co-host is (a persona), how they play it, how long, whether it opens with
-// your saved show intro, and who can hear the episode. "Start the call" opens the
-// mic (inside the click) and spends the credits.
+// /cohost — set up a live call with an AI co-host. You say what you'll talk about; the
+// rest is a sentence on the stage card ("A 10-minute call in English with Zoe Park, who
+// will banter with you…") whose words are the settings, each opening its control in a
+// sheet (the same pattern as the New pod screen, views/create.js). Setups ("Make it
+// like") fill the sentence at once: last time, or ones you kept (/api/callsetups).
+// "Start the call" opens the mic (inside the click) and spends the credits.
 import { api } from "../api.js";
 import { facts, openCastSheet, shape } from "../cast.js";
 import { micSupported, startCallAudio, takeHandoff } from "../cohost/audio.js";
@@ -11,14 +13,25 @@ import { icon, KIND_ICON } from "../icons.js";
 import { introRow, lengthChip } from "../pod-options.js";
 import { navigate } from "../router.js";
 import { mountRules } from "../rules.js";
+import { mountLanguage } from "../language.js";
 import { loginPath, session } from "../session.js";
 import { applyAccent } from "../theme.js";
+import { confirmSheet, openSheet } from "../ui.js";
 import { store as local, toast } from "../util.js";
 import { appHeader, bindHeader } from "./library.js";
 
 const LENGTHS = [5, 10, 15];
 const BLANK = { name: "", voice: "auto", persona: "", gender: "", likes: "", specialties: "", skills: "", context: "" };
 const hostOf = (h) => Object.fromEntries(Object.keys(BLANK).map((k) => [k, h?.[k] ?? BLANK[k]]));
+const PANEL_TITLE = {
+  min: "How long?", who: "Your co-host", mode: "How should they play it?", lang: "Language", mem: "Memory",
+  rules: "Hard rules", vis: "Who can hear the episode?", more: "Intro and your name",
+};
+// How each way of playing it reads in the sentence: "…who will banter with you".
+const PLAYS = {
+  banter: "banter with you", interview: "interview you", talkshow: "host you on a talk show", debate: "debate you",
+  roleplay: "play a part in your scene", educate: "teach you",
+};
 const VISIBILITY = [
   ["private", "Private", "lock", "Only you, plus connections you pick."],
   ["connections", "Connections", "people", "All your connections can listen."],
@@ -46,10 +59,12 @@ export async function cohostSetupView(root) {
     busy: "",
     // Long notes are sent ahead so the co-host's brief of them is ready by the call.
     brief: { notes: "", status: "" },   // status: reading | ready | failed
+    like: "",            // what the sentence was made like: "last" | "setup:<id>" | ""
+    likeCfg: "",         // that setup as it was brought in, to tell when it has been edited
   };
   const inlineMax = session.options.cohost_source_chars || 20000;
   const notesMax = session.options.cohost_notes_max_chars || 400000;
-  const data = { personas: [], connections: [], intro: null };
+  const data = { personas: [], connections: [], intro: null, setups: [] };
 
   const el = document.createElement("div");
   el.className = "create-page cohost-setup";
@@ -84,40 +99,39 @@ export async function cohostSetupView(root) {
         </details>
       </section>
 
-      <h2 class="create-h2">Your co-host</h2>
-      <div class="ptile-grid host-tiles one" data-host-box></div>
+      <p class="field-label like-label" id="like-label" data-like-label hidden>Make it like</p>
+      <div class="like-row" role="group" aria-labelledby="like-label" data-like></div>
 
-      <h2 class="create-h2">How should they play it?</h2>
-      <div class="open-grid" role="radiogroup" aria-label="How your co-host plays it" data-modes></div>
-      <p class="faint small mode-hint">You can switch during the call.</p>
+      <!-- every setting's control, out of sight until its word is tapped (openPanel) -->
+      <div data-panels hidden>
+        <section class="set-panel" data-panel="who"><div class="ptile-grid host-tiles one" data-host-box></div></section>
+        <section class="set-panel" data-panel="mode">
+          <div class="open-grid" role="radiogroup" aria-label="How your co-host plays it" data-modes></div>
+          <p class="faint small">You can switch during the call.</p>
+        </section>
+        ${session.options.memory ? html`<section class="set-panel" data-panel="mem"><div data-memory></div></section>` : ""}
+        <section class="set-panel" data-panel="rules"><div class="rules" data-rules></div></section>
+        <section class="set-panel" data-panel="min"><div class="len-chips" role="group" aria-label="Length" data-lengths></div></section>
+        <section class="set-panel" data-panel="vis">
+          <div class="radio-cards" role="radiogroup" aria-label="Who can hear the episode" data-visibility></div>
+          <div data-share-with></div>
+        </section>
+        <section class="set-panel" data-panel="lang"><div data-language></div></section>
+        <section class="set-panel" data-panel="more">
+          <p class="field-label">Intro</p>
+          <div data-intro></div>
+          <label class="field-label" for="your-name">Your name on the show</label>
+          <input id="your-name" class="field" maxlength="40" value="${saved.yourName || session.me.name.split(" ")[0]}">
+        </section>
+      </div>
 
-      ${session.options.memory ? html`<h2 class="create-h2">Memory <span class="faint small">optional</span></h2>
-      <div data-memory></div>` : ""}
-
-      <h2 class="create-h2">Hard rules <span class="faint small">optional</span></h2>
-      <div class="rules" data-rules></div>
-
-      <h2 class="create-h2">How long?</h2>
-      <div class="len-chips" role="group" aria-label="Length" data-lengths></div>
-
-      <h2 class="create-h2">Intro</h2>
-      <div data-intro></div>
-
-      <h2 class="create-h2">Who can hear the episode?</h2>
-      <div class="radio-cards" role="radiogroup" aria-label="Who can hear the episode" data-visibility></div>
-      <div data-share-with></div>
-
-      <details class="more-options">
-        <summary>More options</summary>
-        <label class="field-label" for="your-name">Your name on the show</label>
-        <input id="your-name" class="field" maxlength="40" value="${saved.yourName || session.me.name.split(" ")[0]}">
-        <label class="field-label" for="language">Language</label>
-        <input id="language" class="field" maxlength="60" value="${saved.language || "English"}">
-      </details>
-
-      <p class="error" role="alert" data-error></p>
       <aside class="create-side" aria-label="Your call">
-        <div class="intro-stage stage cstage" data-stage aria-live="polite"></div>
+        <div class="intro-stage stage cstage sent-card" data-stage aria-live="polite"></div>
+        <div class="sent-links">
+          <button type="button" class="btn link" data-open="more">Intro and your name</button>
+          <button type="button" class="btn link" data-setups>Keep as a setup</button>
+        </div>
+        <p class="error" role="alert" data-error></p>
         <div class="go-bar">
           <p class="cost" data-cost></p>
           <button class="btn white big block go" type="button" data-go>${icon("mic", 20, 2.2)}Start the call</button>
@@ -127,8 +141,21 @@ export async function cohostSetupView(root) {
     </main>`);
   root.append(el);
   const offHead = bindHeader(el);
-  const $ = (s) => el.querySelector(s);
-  const rules = mountRules($("[data-rules]"), saved.rules);
+  // A control may be in the page or, while its sheet is open, in the sheet: remember where each is.
+  const found = new Map();
+  const $ = (s) => {
+    let n = found.get(s);
+    if (!n?.isConnected) {
+      n = el.querySelector(s) || document.querySelector(`.set-sheet ${s}`);
+      if (n) found.set(s, n);
+    }
+    return n;
+  };
+  const panels = Object.fromEntries([...el.querySelectorAll("[data-panel]")].map((n) => [n.dataset.panel, n]));
+  let painted = false;
+  const rules = mountRules($("[data-rules]"), saved.rules, { onChange: () => painted && renderStage() });
+  const lang = mountLanguage($("[data-language]"), { value: saved.language || "English" });
+  lang.onChange = () => renderStage();
   // Roleplay asks for a scene and Educate for something to learn, not a topic.
   const TOPIC = {
     label: "What are you two talking about?",
@@ -174,21 +201,140 @@ export async function cohostSetupView(root) {
     $("#topic-label").textContent = wording().label;
     $("#topic").placeholder = wording().hint;
   };
-  // The call before it starts: you and your co-host, how they'll play it, and what about.
+  // ---- setups: the whole sentence, kept or brought in ---------------------------------
+
+  /** Everything on the screen but the topic and the notes, as /api/callsetups keeps it. */
+  const config = () => ({
+    host: { ...state.host, context: "" }, mode: state.mode, minutes: state.minutes, language: lang.value || "English",
+    use_memory: state.useMemory, hard_rules: rules.get(), visibility: state.visibility,
+  });
+  let lastTime = "";
+  const applyConfig = (c) => {
+    state.host = hostOf(c.host);
+    state.mode = modes.some((m) => m.id === c.mode) ? c.mode : "banter";
+    state.minutes = LENGTHS.includes(c.minutes) ? c.minutes : 10;
+    lang.set(c.language || "English");
+    state.useMemory = Boolean(c.use_memory);
+    state.visibility = c.visibility || "private";
+    rules.set(c.hard_rules || []);
+    renderTopic();
+    renderModes();
+    renderLengths();
+    renderVisibility();
+    renderHost();
+    tint();
+  };
+  const madeLike = (key) => {
+    state.like = key;
+    state.likeCfg = JSON.stringify(config());
+    renderLike();
+  };
+  const renderLike = () => {
+    const edited = state.like && state.likeCfg !== JSON.stringify(config());
+    const chip = (key, label) => html`<button type="button" class="chip" data-like-pick="${key}"
+      aria-pressed="${String(state.like === key)}">${label}${state.like === key && edited ? ", edited" : ""}</button>`;
+    $("[data-like-label]").hidden = !lastTime && !data.setups.length;
+    setHtml($("[data-like]"), html`${lastTime ? chip("last", "Last time") : ""}${data.setups.map((s) => chip(`setup:${s.id}`, s.name))}`);
+  };
+
+  // The call before it starts, as a sentence: who with, how they'll play it, and the rest.
+  // Each highlighted word is a setting, and opens it.
   const renderStage = () => {
+    renderLike();
     const m = mode();
     const you = ($("#your-name")?.value || session.me.name).trim().split(/\s+/)[0] || "You";
     const topic = $("#topic").value.trim();
+    const nRules = rules.get().length;
+    const shared = state.sharedWith.length;
+    const heard = state.visibility === "public" ? "everyone" : state.visibility === "connections" ? "your connections"
+      : shared ? `you and ${shared} connection${shared === 1 ? "" : "s"}` : "only you";
+    const tok = (panel, text) => html`<span role="button" tabindex="0" class="sent-tok" data-open="${panel}">${text}</span>`;
     const box = $("[data-stage]");
     applyAccent(box, m?.accent || "#B8336A");
     setHtml(box, html`
       ${material()}
       <span class="intro-air"><i aria-hidden="true"></i>Your call</span>
-      <div class="cstage-pair">${shape(you, 54)}${shape(state.host.name || "Your co-host", 54)}</div>
-      <div class="col cstage-names"><strong class="pstage-name">${you} and ${state.host.name || "your co-host"}</strong>
-        <span class="pstage-facts">${[m?.label, `up to ${state.minutes} min`, state.useMemory && session.options.memory ? "memory on" : ""].filter(Boolean).join(" · ")}</span></div>
-      <p class="pstage-say ${topic ? "" : "dim"}">${topic ? (topic.length > 150 ? `${topic.slice(0, 148).trimEnd()}…` : topic) : wording().label}</p>`);
+      <div class="cstage-top">
+        <div class="cstage-pair">${shape(you, 46)}${shape(state.host.name || "Your co-host", 46)}</div>
+        <span class="col grow"><strong class="pstage-name ${topic ? "" : "dim"}">${topic ? (topic.length > 90 ? `${topic.slice(0, 88).trimEnd()}…` : topic) : wording().label}</strong></span>
+      </div>
+      <p class="sentence">A ${tok("min", `${state.minutes}-minute`)} call in ${tok("lang", lang.value || "English")} with
+        ${tok("who", state.host.name || "your co-host")}, who will ${tok("mode", PLAYS[state.mode] || (m?.label || "talk").toLowerCase())}${
+        session.options.memory ? html`, ${tok("mem", state.useMemory ? "remembering what you've told them" : "starting fresh")}` : ""}.
+        It follows ${tok("rules", nRules ? `${nRules} hard rule${nRules === 1 ? "" : "s"}` : "no hard rules")}
+        and ${tok("vis", heard)} can hear the episode.</p>`);
   };
+
+  // A word's control, in a sheet: the page's own panel, lifted in and put back.
+  let open = null;
+  const openPanel = (key) => {
+    const panel = panels[key];
+    if (!panel || open) return;
+    const body = document.createElement("div");
+    body.className = "set-sheet";
+    body.append(panel);
+    const done = document.createElement("button");
+    done.type = "button";
+    done.className = "btn white big block";
+    done.dataset.close = "";
+    done.textContent = "Done";
+    body.append(done);
+    body.addEventListener("click", onClick);
+    const sheet = openSheet({
+      title: PANEL_TITLE[key], body,
+      onClose: () => {
+        open = null;
+        renderStage();
+        setTimeout(() => { if (panel.parentNode === body) $("[data-panels]").append(panel); }, 320);
+      },
+    });
+    open = { key, sheet };
+  };
+  const shut = () => open?.sheet.close();
+
+  function setupsSheet() {
+    const body = document.createElement("div");
+    body.className = "stack";
+    const draw = () => setHtml(body, html`
+      <form class="stack" data-keep>
+        <label class="field-label" for="setup-name">Keep what's on screen as</label>
+        <input id="setup-name" class="field" maxlength="40" required placeholder="Friday debate with the Professor">
+        <p class="faint small">It keeps your co-host, how they play it, the length, language, memory, hard rules and who can hear it. The topic and notes stay out.</p>
+        <p class="error" role="alert" data-error></p>
+        <button class="btn white big block" type="submit">Keep setup</button>
+      </form>
+      ${data.setups.length ? html`<p class="field-label">Your setups</p>
+        <ul class="setup-list">${data.setups.map((s) => html`<li><span>${s.name}</span>
+          <button type="button" class="btn link danger-text" data-drop="${s.id}">Delete</button></li>`)}</ul>` : ""}`);
+    draw();
+    const sheet = openSheet({ title: "Setups", body });
+    body.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      try {
+        const kept = await api.create("callsetups", { name: body.querySelector("#setup-name").value.trim(), ...config() });
+        data.setups.push(kept);
+        madeLike(`setup:${kept.id}`);
+        sheet.close();
+        toast(`${kept.name} is in your setups.`);
+      } catch (err) {
+        body.querySelector("[data-error]").textContent = err.message;
+      }
+    });
+    body.addEventListener("click", async (e) => {
+      const drop = e.target.closest("[data-drop]");
+      const s = drop && data.setups.find((x) => x.id === drop.dataset.drop);
+      if (!s || !(await confirmSheet({ title: `Delete ${s.name}?`, message: "Episodes you made with it aren't affected.", confirm: "Delete", danger: true }))) return;
+      try {
+        await api.remove("callsetups", s.id);
+        data.setups = data.setups.filter((x) => x.id !== s.id);
+        if (state.like === `setup:${s.id}`) state.like = "";
+        draw();
+        renderLike();
+      } catch (err) {
+        toast(err.message);
+      }
+    });
+  }
   const notes = $("#notes");
 
   // ---- rendering ---------------------------------------------------------------------
@@ -238,6 +384,7 @@ export async function cohostSetupView(root) {
       <p class="field-label share-label">Also share with</p>
       <div class="chips">${data.connections.map((c) => html`
         <button type="button" class="chip" data-share="${c.uid}" aria-pressed="${state.sharedWith.includes(c.uid)}">${c.name}</button>`)}</div>`);
+    renderStage();
   };
   const renderIntro = () => setHtml($("[data-intro]"), introRow(data.intro, state.useIntro, { cohost: true }));
   const renderCost = () => {
@@ -295,16 +442,26 @@ export async function cohostSetupView(root) {
 
   // ---- events ----------------------------------------------------------------------------
 
-  el.addEventListener("click", (e) => {
+  function onClick(e) {
     const t = e.target;
-    if (t.closest("[data-host]")) editHost();
+    const like = t.closest("[data-like-pick]");
+    if (t.closest("[data-open]")) openPanel(t.closest("[data-open]").dataset.open);
+    else if (like) {
+      const key = like.dataset.likePick;
+      const cfg = key === "last" ? JSON.parse(lastTime) : data.setups.find((s) => `setup:${s.id}` === key);
+      if (cfg) {
+        applyConfig(cfg);
+        madeLike(key);
+      }
+    } else if (t.closest("[data-setups]")) setupsSheet();
+    else if (t.closest("[data-host]")) editHost();
     else if (t.closest("[data-mode]")) {
       state.mode = t.closest("[data-mode]").dataset.mode;
       renderTopic();
       renderModes();
       tint();
       renderStage();
-      el.querySelector(`[data-mode="${state.mode}"]`)?.focus({ preventScroll: true });
+      shut();
     } else if (t.closest("[data-toggle-memory]")) {
       state.useMemory = !state.useMemory;
       renderMemory();
@@ -312,6 +469,7 @@ export async function cohostSetupView(root) {
     } else if (t.closest("[data-min]")) {
       state.minutes = Number(t.closest("[data-min]").dataset.min);
       renderLengths();
+      shut();
     } else if (t.closest("[data-vis]")) {
       state.visibility = t.closest("[data-vis]").dataset.vis;
       renderVisibility();
@@ -333,6 +491,14 @@ export async function cohostSetupView(root) {
       renderChips();
     } else if (t.closest("[data-go]")) {
       start(t.closest("[data-go]"));
+    }
+  }
+  el.addEventListener("click", onClick);
+  // a word of the sentence is a button: Enter and Space open it
+  el.addEventListener("keydown", (e) => {
+    if ((e.key === "Enter" || e.key === " ") && e.target.matches?.(".sent-tok")) {
+      e.preventDefault();
+      openPanel(e.target.dataset.open);
     }
   });
   const addNotes = async (fd, busy) => {
@@ -397,7 +563,7 @@ export async function cohostSetupView(root) {
     if (!topic) return setError(wording().missing);
     if (!session.options.api_key_set) return setError("GEMINI_API_KEY isn't set on the server, so calls can't start.");
     const yourName = $("#your-name").value.trim();
-    const language = $("#language").value.trim() || "English";
+    const language = lang.value || "English";
     local.set("gp_cohost", {
       host: { ...state.host, context: "" },  // private notes aren't kept in the browser
       mode: state.mode, minutes: state.minutes, visibility: state.visibility, yourName, language,
@@ -449,12 +615,19 @@ export async function cohostSetupView(root) {
   renderIntro();
   renderChips();
   tint();
-  const [personas, conns, intro] = await Promise.all([
+  painted = true;
+  if (saved.mode) {              // you've made a call before: this is that setup
+    lastTime = JSON.stringify(config());
+    madeLike("last");
+  }
+  const [personas, setups, conns, intro] = await Promise.all([
     api.list("personas").catch(() => ({ items: [] })),
+    api.list("callsetups").catch(() => ({ items: [] })),
     api.connections().catch(() => ({ connected: [] })),
     api.showIntro().catch(() => ({ intro: null })),
   ]);
   data.personas = personas.items;
+  data.setups = setups.items || [];
   data.connections = conns.connected;
   data.intro = intro.intro;
   renderVisibility();
@@ -463,5 +636,5 @@ export async function cohostSetupView(root) {
   renderMemory();
   if (session.options.memory) api.memories().then((d) => { remembered = d.kept || []; renderMemory(); }).catch(() => {});
   $("#topic").focus();
-  return { unmount() { offHead(); } };
+  return { unmount() { shut(); offHead(); } };
 }

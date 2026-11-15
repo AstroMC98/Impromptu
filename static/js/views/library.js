@@ -558,6 +558,7 @@ export async function youView(root) {
               ${tile("/intro", "play", "#6A4FB0", "Show intro", "How every pod of yours opens")}
               ${tile("/personas", "user", "#1F7F6A", "Personas", "The voices you cast as hosts")}
               ${tile("/styles", "restyle", "#B5521C", "Styles", "Your own vibes for a pod")}
+              ${tile("/rulebooks", "shield", "#3A4250", "Rulebooks", "Lines your hosts never cross")}
               ${session.options.memory ? tile("/memory", "heart", "#B8336A", "Memory", "What your co-hosts remember") : ""}
             </div>
           </section>

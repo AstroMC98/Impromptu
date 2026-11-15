@@ -21,6 +21,7 @@ import { libraryPageView, libraryView, youView } from "./views/library.js";
 import { loginView } from "./views/login.js";
 import { memoView } from "./views/memo.js";
 import { personasView } from "./views/personas.js";
+import { rulebooksView } from "./views/rulebooks.js";
 import { stylesView } from "./views/styles.js";
 import { showView } from "./views/show.js";
 import { showStatsView, statsView } from "./views/stats.js";
@@ -67,6 +68,7 @@ async function boot() {
     [/^\/login$/, loginView],
     [/^\/personas$/, personasView],
     [/^\/styles$/, stylesView],
+    [/^\/rulebooks$/, rulebooksView],
     [/^\/connections$/, connectionsView],
     [/^\/invite\/([\w-]+)$/, inviteView],
     [/^\/admin$/, adminView],
