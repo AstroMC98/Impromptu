@@ -709,6 +709,7 @@ async def _():
 async def _():
     import app.show as show_mod
     r = _runner()
+    r.settings = r.settings.model_copy(update={"tight_handovers": False})   # the plain joins: this is about retries
     calls = []
 
     class QuietOnce:
@@ -752,7 +753,7 @@ async def _():
     plan = ShowPlan(title="T", tagline="t", hosts=[Host(name="A", persona="", voice="Kore")],
                     beats=[Beat(title="b1", notes="", minutes=0.01), Beat(title="b2", notes="", minutes=0.01)])
     room = StubRoom()
-    runner = ShowRunner(req, "x", Stub(), Settings(), room, plan=plan, speech_retries=1)
+    runner = ShowRunner(req, "x", Stub(), Settings(tight_handovers=False), room, plan=plan, speech_retries=1)
     assert await asyncio.wait_for(runner.run(), 10) == "signed_off"
     assert [e["title"] for e in room.events if e["type"] == "plan"] == ["T"]
     assert not any(e.get("state") == "planning" for e in room.events)
@@ -789,7 +790,7 @@ async def _():
                                                    Host(name="Jordan", persona="", voice="Algieba")],
                     beats=[Beat(title="b1", notes="", minutes=0.01)])
     room = StubRoom()
-    runner = ShowRunner(req, "x", Stub(), Settings(), room, plan=plan)
+    runner = ShowRunner(req, "x", Stub(), Settings(tight_handovers=False), room, plan=plan)
     assert await asyncio.wait_for(runner.run(), 10) == "signed_off"
     seg = next(e["seq"] for e in room.events if e["type"] == "segment")
     assert sorted(calls[:3]) == sorted([("Mia", "Aoede"), ("Jordan", "Algieba"), ("Mia", "Aoede")])
@@ -2192,6 +2193,279 @@ async def _():
                     (gemini(gemini_base_url="http://127.0.0.1:1"), system)):
         assert await g._segment_call(system=text, **ask) == {"from": "plain"} and not g._script_caches
     assert calls["create"] == before + 1
+
+
+@check("a |reaction| is taken out of the line, placed by how far through it comes, and mixed under at a break")
+def _():
+    import numpy as np
+
+    from app.audio import lay_under, voiced_spans
+    from app.show import split_asides
+    main, asides = split_asides("So he just left, |no way| without telling <laugh> anyone. | Wow. |")
+    assert main == "So he just left, without telling <laugh> anyone." and [w for _, w in asides] == ["no way", "Wow."]
+    assert 0.3 < asides[0][0] < 0.5 and asides[1][0] > 0.95
+    assert split_asides("Plain line.") == ("Plain line.", []) and split_asides("|mm-hm|") == ("", [(0.0, "mm-hm")])
+    assert split_asides("Empty || pipes.")[1] == []
+
+    rate = 24000
+
+    def tone(seconds, hz, amp):
+        t = np.arange(int(seconds * rate)) / rate
+        return (np.sin(2 * np.pi * hz * t) * amp).astype("<i2").tobytes()
+    quiet = b"\x00\x00" * int(0.3 * rate)
+    # two phrases with a pause between them: the first ends 1.2 s in
+    line = quiet[: rate // 5] + tone(1.0, 220, 8000) + quiet + tone(1.0, 220, 8000) + quiet[: rate // 5]
+    reaction = quiet[: rate // 10] + tone(0.25, 660, 9000) + quiet[: rate // 10]
+    mixed = lay_under(line, [(0.45, reaction)], rate)
+    assert len(mixed) == len(line)                                   # the speaker's timing is untouched
+    a, b = np.frombuffer(line, "<i2").astype(int), np.frombuffer(mixed, "<i2").astype(int)
+    changed = np.nonzero(a != b)[0]
+    first_phrase_ends = voiced_spans(line, rate)[0][1]
+    assert abs(changed[0] - first_phrase_ends) < 0.06 * rate          # it starts where the first phrase ends
+    assert 0.2 * rate < changed[-1] - changed[0] < 0.3 * rate         # only its voiced part, trimmed of silence
+    under = np.sqrt(((b - a)[changed[0]:changed[-1]] ** 2).mean()) / np.sqrt((a[a != 0] ** 2).mean())
+    assert 0.65 < under < 0.85                                       # quieter than the line it sits under
+    # one written at the very end runs past the line rather than being cut; silence and no reactions change nothing
+    assert len(lay_under(line, [(1.0, reaction)], rate)) > len(line)
+    assert lay_under(line, [], rate) == line and lay_under(line, [(0.5, quiet)], rate) == line
+    assert lay_under(quiet, [(0.5, reaction)], rate) == quiet
+    # two written at the same place don't talk over each other
+    two = np.frombuffer(lay_under(line, [(0.45, reaction), (0.46, reaction)], rate), "<i2").astype(int)
+    assert np.abs(two).max() < 8000 + 0.9 * 8000
+
+
+@check("a turn voiced whole is cut back into its lines at the pauses that fit them, not just the longest ones")
+def _():
+    import numpy as np
+
+    from app.audio import cut_turn
+    rate = 24000
+
+    def tone(seconds):
+        t = np.arange(int(seconds * rate)) / rate
+        return (np.sin(2 * np.pi * 200 * t) * 8000).astype("<i2").tobytes()
+
+    def hush(seconds):
+        return b"\x00\x00" * int(seconds * rate)
+    # line 1: two phrases with a LONG pause inside it; line 2: one phrase; line 3: two phrases
+    turn = (hush(0.1) + tone(2.0) + hush(0.9) + tone(2.0) + hush(0.4) + tone(3.0) + hush(0.35)
+            + tone(1.5) + hush(0.3) + tone(1.5) + hush(0.1))
+    clips = cut_turn(turn, [40, 30, 30], rate)          # the lines' spoken lengths
+    assert clips is not None and len(clips) == 3 and b"".join(clips) == turn      # laid end to end: the original
+    secs = [len(c) / 2 / rate for c in clips]
+    assert abs(secs[0] - 5.2) < 0.1 and abs(secs[1] - 3.375) < 0.1, secs   # cut in the middle of each right pause
+    # ...where the longest pause (0.9 s, inside line 1) would have been the wrong cut
+    assert cut_turn(turn, [40, 60], rate) is not None and len(cut_turn(turn, [40, 60], rate)) == 2
+    # not enough pauses, one line, or a cut that would leave a line absurdly fast: no cut
+    assert cut_turn(tone(3.0), [10, 10], rate) is None and cut_turn(turn, [100], rate) is None
+    assert cut_turn(hush(0.1) + tone(4.0) + hush(0.4) + tone(0.2), [10, 400], rate) is None
+    assert cut_turn(hush(1.0), [10, 10], rate) is None
+
+    r = _runner()
+    r.settings = r.settings.model_copy(update={"speech_turn_words": 12})
+    lines = [Line(speaker="A", text="one two three four five"), Line(speaker="A", text="six seven |wow| eight <laugh>"),
+             Line(speaker="B", text="nine"), Line(speaker="A", text="ten eleven"),
+             Line(speaker="A", text="one two three four five six seven eight nine ten eleven"),
+             Line(speaker="A", text="twelve")]
+    assert r._turns(lines) == [[0, 1], [2], [3], [4, 5]]      # by host, and no run longer than the word limit
+    # the listener is waiting: the first line goes on its own, so it starts at once
+    assert r._turns(lines, waiting=True) == [[0], [1], [2], [3], [4, 5]]
+    assert r._turns(lines[:1], waiting=True) == [[0]] and r._turns([]) == []
+
+
+@check("an interruption cuts the hosts off at the end of a phrase when one is near, and fades the cut otherwise")
+def _():
+    import numpy as np
+
+    from app.audio import PcmWindow, phrase_end
+    rate = 24000
+
+    def tone(seconds):
+        t = np.arange(int(seconds * rate)) / rate
+        return (np.sin(2 * np.pi * 200 * t) * 8000).astype("<i2").tobytes()
+
+    def hush(seconds):
+        return b"\x00\x00" * int(seconds * rate)
+    # "...finished phrase. [pause] And then a rath-": keep up to just after the finished phrase
+    keep = phrase_end(tone(0.6) + hush(0.3) + tone(0.4), rate)
+    assert keep is not None and 0.6 * rate <= keep <= 0.9 * rate and abs(keep - 0.65 * rate) < 0.03 * rate
+    assert phrase_end(tone(1.2), rate) is None                        # no phrase ended in reach: the cut stays
+    assert phrase_end(tone(0.6) + hush(0.3) + tone(0.4) + hush(0.2), rate) is None   # already in a pause
+    assert phrase_end(hush(1.0), rate) is None and phrase_end(b"", rate) is None
+
+    w = PcmWindow()
+    w.add(0, 1, tone(0.5))
+    w.add(int(0.5 * rate), 1, tone(0.5))
+    assert w.read(int(0.4 * rate), int(0.6 * rate)) == (tone(0.5) + tone(0.5))[int(0.4 * rate) * 2: int(0.6 * rate) * 2]
+    before = w.read(0, rate)
+    w.fade_out(int(0.9 * rate), rate)
+    after = np.frombuffer(w.read(0, rate), "<i2").astype(int)
+    assert w.read(0, int(0.9 * rate)) == before[: int(0.9 * rate) * 2]         # nothing before the fade is touched
+    tail = np.abs(after[int(0.9 * rate):])
+    assert tail[: rate // 100].max() > 6000 and tail[-rate // 100:].max() < 900   # full voice down to near silence
+    w.fade_out(rate, rate)                                             # nothing to fade: no change, no error
+    assert np.array_equal(np.frombuffer(w.read(0, rate), "<i2").astype(int), after)
+
+
+@check("hand-overs: the engine's silence comes off each line, and the pause between lines fits what was said")
+def _():
+    import numpy as np
+
+    from app.audio import EdgeTrim
+    from app.show import handover_gap
+    rate = 24000
+
+    def tone(seconds):
+        t = np.arange(int(seconds * rate)) / rate
+        return (np.sin(2 * np.pi * 200 * t) * 8000).astype("<i2").tobytes()
+
+    def hush(seconds):
+        return b"\x00\x00" * int(seconds * rate)
+    line = hush(0.4) + tone(0.5) + hush(0.6) + tone(0.5) + hush(0.45)       # a pause inside it, silence at both ends
+    trim = EdgeTrim(rate)
+    out = b"".join(trim.feed(line[i:i + 4800]) for i in range(0, len(line), 4800)) + trim.finish()
+    secs = len(out) / 2 / rate
+    assert abs(secs - (0.5 + 0.6 + 0.5 + 0.04 + 0.06)) < 0.02, secs         # the ends are gone, the pause inside is whole
+    x = np.frombuffer(out, "<i2")
+    assert np.abs(x[: int(0.03 * rate)]).max() == 0 and np.abs(x[int(0.05 * rate): int(0.06 * rate)]).max() > 6000
+    keep = EdgeTrim(rate, lead=False, tail=False)                           # a line inside a turn voiced whole: untouched
+    assert b"".join(keep.feed(line[i:i + 4800]) for i in range(0, len(line), 4800)) + keep.finish() == line
+    quiet = EdgeTrim(rate)                                                  # no voice found at all: played as it came
+    assert quiet.feed(hush(0.5)) + quiet.finish() == hush(0.5)
+
+    def gap(a, b, who=("A", "B")):
+        return handover_gap(Line(speaker=who[0], text=a), Line(speaker=who[1], text=b))
+    plain = gap("So that is how it works.", "Tell me more about the second part of it.")
+    assert gap("early on they looked—", "They looked fine.") < 0.05 < gap("It really does.", "Ah.") < plain
+    assert gap("And then it... ", "Collapsed?") < 0.06                       # trailing away counts as cut off
+    assert plain < gap("Why would anyone do that?", "Because it feels safer in the moment.")
+    assert gap("One point.", "And another point.", who=("A", "A")) > plain   # the same host going on: a breath
+    assert gap("Let that sink in. <long pause>", "Okay.") <= 0.05            # the writer's own pause is enough
+    two = ShowRequest(source="x", style="calm", hosts=[{"name": "A"}, {"name": "B"}], minutes=4)
+    r = _runner()
+    pair = r.plan.model_copy(update={"hosts": [Host(name="A", persona="", voice="Kore"), Host(name="B", persona="", voice="Puck")]})
+    assert "CONVERSATION." in prompts.writer_system(two, pair, "SRC", "calm", []) and "CONVERSATION." in prompts.planner_system(two, "SRC")
+    assert "CONVERSATION." not in prompts.writer_system(r.req, r.plan, "SRC", "calm", []) + prompts.planner_system(r.req, "SRC")
+    # each segment of a two-host show asks for one conversational move, a different one as the show goes on
+    from app import craft
+    asked = {craft.conversation_move(n) for n in range(len(craft.CONVERSATION_MOVES))}
+    assert len(asked) == len(craft.CONVERSATION_MOVES) and all("three words or fewer" in a for a in asked)
+    ctx = r._context()[0]
+    assert "not a read-through" in prompts.writer_input(ctx, pair) and "not a read-through" not in prompts.writer_input(ctx, r.plan)
+
+
+@check("a delivery note that would bend the host's voice out of character is dropped; a mood is kept")
+def _():
+    from app.craft import steady_note
+    for note in ("quiet, slower", "Quiet, deliberate.", "flat, deadpan", "brisk, clarifying", "fast, building",
+                 "incredulous", "serious", "dry", "with a smile", "warm but slower", "mock-solemn",
+                 "Mock solemn"):
+        assert steady_note(note) == "", note
+    for note in ("sincere", "wry", "warm", "matter-of-fact", "thoughtful", "leaning in",
+                 "letting it land", "gentle", "whispering", ""):
+        assert steady_note(note) == note, note
+
+
+@check("a show in English is written in one variety of it, so a host's accent doesn't change with the wording")
+def _():
+    r = _runner()
+    w, p = prompts.writer_system(r.req, r.plan, "SRC", "calm", []), prompts.planner_system(r.req, "SRC")
+    assert "speaks American English from the first line to the last" in w and "American English" in p
+    assert w.index("LANGUAGE: English") < w.index("American English") < w.index("How to write lines")
+    es = r.req.model_copy(update={"language": "Spanish"})
+    assert "American English" not in prompts.writer_system(es, r.plan, "SRC", "calm", []) + prompts.planner_system(es, "SRC")
+
+
+@check("a pod can have regular people for hosts and can leave sources unnamed; by default neither changes a prompt")
+def _():
+    from app import craft
+    from app.catalog import template_request
+    r = _runner()
+    plain = prompts.writer_system(r.req, r.plan, "SRC", "calm", []) + prompts.planner_system(r.req, "SRC")
+    assert "NOT EXPERTS" not in plain and "DON'T NAME SOURCES" not in plain and craft.stance_block("expert", True) == ""
+    req = ShowRequest(source="x", stance="regular", cite=False, **template_request("idea-breakdown"))
+    w, p = prompts.writer_system(req, r.plan, "SRC", req.style, []), prompts.planner_system(req, "SRC")
+    for text in (w, p):
+        # after the playbook, which it outranks, and before the style
+        assert (text.index("FORMAT PLAYBOOK") < text.index("THE HOSTS ARE NOT EXPERTS")
+                < text.index("DON'T NAME SOURCES") < text.index("\nSTYLE:\n"))
+    # and said again beside each segment's instructions, where it holds against an expert persona
+    ctx = r._context()[0]
+    usual = prompts.writer_input(ctx, r.plan)
+    again = prompts.writer_input(ctx, r.plan, "regular", False)
+    assert "NOT EXPERTS" not in usual and "DON'T NAME" not in usual
+    assert again.startswith(usual) and "NOT EXPERTS" in again and "DON'T NAME SOURCES" in again
+    only = ShowRequest(source="x", style="calm", hosts=[{"name": "A"}], cite=False)
+    quiet = prompts.writer_system(only, r.plan, "SRC", "calm", [])
+    assert "DON'T NAME SOURCES" in quiet and "NOT EXPERTS" not in quiet
+    # what the research desk finds is credited on air only when the pod names its sources
+    found = ContextItem(kind="research", name="q", text="t", when="now", cite=False, sources=[{"domain": "example.org"}])
+    assert "credit on air" not in prompts.format_context([found]) and "no need to credit" in prompts.format_context([found])
+    assert "credit on air by naming the outlet" in prompts.format_context([found.model_copy(update={"cite": True})])
+
+
+@check("a rulebook holds what a show can carry: cleaned like a pod's own rules, and never empty")
+def _():
+    from pydantic import ValidationError
+    from app.models import MAX_RULES, RulebookIn
+    book = RulebookIn(name="Family", rules=["  Never   swear. ", "never swear.", "", "No gore."])
+    assert book.rules == ["Never swear.", "No gore."]
+    assert len(RulebookIn(name="Big", rules=[f"rule {i}" for i in range(30)]).rules) == MAX_RULES
+    for bad in ({"name": "x", "rules": []}, {"name": "x", "rules": ["  ", ""]}, {"name": "", "rules": ["a"]}):
+        try:
+            RulebookIn(**bad)
+        except ValidationError:
+            continue
+        raise AssertionError(f"accepted {bad}")
+    # it brings rules into a pod as that pod's own: the same cleaning on both sides
+    assert ShowRequest(source="x", style="calm", hosts=[{"name": "A"}], hard_rules=book.rules).hard_rules == book.rules
+
+
+@check("a setup keeps a whole New pod screen but the topic, cleaned, and without a host's private notes")
+def _():
+    from pydantic import ValidationError
+    from app.models import SetupIn
+    s = SetupIn(name="Sassy", pick_kind="own", own="Two besties", language="Filipino", stance="regular", cite=False, research=True,
+                hosts=[{"name": "Bea", "context": "secret"}, {"name": "Trina"}], hard_rules=[" Never swear. ", "never swear."],
+                minutes=5, visibility="connections")
+    assert s.hard_rules == ["Never swear."] and [h.context for h in s.hosts] == ["", ""] and s.hosts[0].name == "Bea"
+    assert SetupIn(name="Plain", hosts=[{}]).model_dump()["pick_kind"] == "preset"
+    for bad in ({"name": "x", "hosts": []}, {"name": "x", "hosts": [{}, {}, {}]}, {"name": "", "hosts": [{}]},
+                {"name": "x", "hosts": [{}], "minutes": 60}, {"name": "x", "hosts": [{}], "stance": "guru"}):
+        try:
+            SetupIn(**bad)
+        except ValidationError:
+            continue
+        raise AssertionError(f"accepted {bad}")
+
+
+@check("a call setup keeps the Co-host screen but the topic, with the co-host's private notes left out")
+def _():
+    from pydantic import ValidationError
+    from app.models import CallSetupIn
+    s = CallSetupIn(name="Debate night", host={"name": "Arthur", "context": "secret"}, mode="debate", use_memory=True,
+                    hard_rules=["No politics.", "no politics."], visibility="connections")
+    assert s.host.context == "" and s.host.name == "Arthur" and s.hard_rules == ["No politics."] and s.minutes == 10
+    for bad in ({"name": "x"}, {"name": "x", "host": {}, "mode": "karaoke"}, {"name": "", "host": {}}):
+        try:
+            CallSetupIn(**bad)
+        except ValidationError:
+            continue
+        raise AssertionError(f"accepted {bad}")
+
+
+@check("a memo setup keeps what to make of a memo: sensible when empty, and bounded")
+def _():
+    from pydantic import ValidationError
+    from app.models import MemoSetupIn
+    plain = MemoSetupIn(name="Walks").model_dump()
+    assert (plain["minutes"], plain["music"], plain["template"], plain["language"], plain["review"]) == (15, "auto", "", "", False)
+    for bad in ({"name": ""}, {"name": "x", "minutes": 40}, {"name": "x", "visibility": "world"}):
+        try:
+            MemoSetupIn(**bad)
+        except ValidationError:
+            continue
+        raise AssertionError(f"accepted {bad}")
 
 
 @check("starter templates: a stage talk and a solo pod for one host, a talk show for two")

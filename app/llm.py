@@ -24,6 +24,7 @@ from pydantic import ValidationError
 from . import prompts
 from .catalog import GENDERS, MUSIC_MOODS, TEMPLATES_BY_ID, VOICE_GENDER, VOICES, pick_voice
 from .config import Settings
+from .craft import steady_note
 from .models import (
     INTERRUPT_KINDS, Beat, ContextItem, EditPlan, Finding, Host, Line, MemoBrief, Reaction, ResearchDossier,
     SegmentContext, SegmentDraft, ShowPlan, ShowRequest, WebSource,
@@ -268,8 +269,10 @@ class Gemini:
     ) -> SegmentDraft:
         names = [h.name for h in plan.hosts]
         system = prompts.writer_system(req, plan, source, style, context)
-        user = prompts.writer_input(ctx, plan)
-        schema = prompts.segment_schema(names, max_lines=ctx.lines_wanted + 3, research=ctx.research_on)
+        user = prompts.writer_input(ctx, plan, req.stance, req.cite)
+        # two hosts trade turns of a few words, and each is a line: room for those
+        schema = prompts.segment_schema(names, max_lines=ctx.lines_wanted + (8 if len(names) > 1 else 3),
+                                        research=ctx.research_on)
 
         last_error: Exception | None = None
         for attempt in range(2):
@@ -282,7 +285,8 @@ class Gemini:
                 log.warning("segment attempt %d unusable: %s", attempt + 1, exc)
                 continue
             draft.lines = [
-                Line(speaker=ln.speaker, text=ln.text.strip(), style=ln.style.strip()[:60])
+                # steady_note: a note that would bend the host's voice out of character is dropped
+                Line(speaker=ln.speaker, text=ln.text.strip(), style=steady_note(ln.style.strip()[:60]))
                 for ln in draft.lines
                 if ln.speaker in names and ln.text.strip()
             ]

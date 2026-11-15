@@ -44,7 +44,7 @@ from .clock import LiveClock
 from .config import Settings
 from .limits import COMMENT_CHARS, COMMENTS_PER_SHOW, NAME_CHARS, QUEUED_COMMENTS_PER_SHOW
 from .llm import Gemini
-from .audio import voiced_spans
+from .audio import EdgeTrim, cut_turn, lay_under, voiced_spans
 from .models import (
     Beat, ContextBrief, ContextItem, InterruptNote, Line, ListenerComment, SegmentContext, SegmentDraft, ShowPlan,
     ShowRequest,
@@ -84,6 +84,8 @@ SPEECH_STALL_SECONDS = 15.0     # speech that stops streaming this long is skipp
 SPEECH_AHEAD = 3                # lines voiced at once: the one playing and a couple ahead
 LINE_TRIES = 3                  # a line whose audio never starts (an error, or silence) is asked for again
 LINE_GAP_SECONDS = 0.12         # a breath between lines (each line is voiced on its own)
+STINGER_BEAT_SECONDS = 0.25     # the pause between a host being cut off and their reaction to it
+TURN_HEADROOM_SECONDS = 4.0    # voicing by turn: audio kept in hand beyond the time speech takes to start
 # A rewrite costs a writer call plus the wait for first audio. Both are measured as the
 # show runs; these are the starting guesses, and the margin covers a slow call.
 WRITE_SECONDS_GUESS = 8.0
@@ -96,6 +98,50 @@ INTERJECTION_LINES = {"ask": 4, "deeper": 3, "steer": 3, "move_on": 2}
 DEEPER_MINUTES = 1.5            # "go deeper" gives the current beat this much more time
 VOICED_KEPT = 12                # recent segments kept, so an interruption can rewind them
 ASIDE = re.compile(r"\|[^|]*\|")   # |no way| interjections, as the captions handle them
+ASIDE_NOTE = "a quick, natural reaction"     # how the other host says one
+ASIDE_CHUNK = 9600                 # bytes: a line mixed with its reactions is pushed in pieces this size
+
+
+CUT_OFF = re.compile(r"(—|–|--|-|\.\.\.|…)[\"')\]]*\s*$")     # a line that breaks off or trails away
+
+
+def handover_gap(before: Line, after: Line) -> float:
+    """Seconds of silence between two lines, once the engine's own silence is off them
+    (audio.EdgeTrim). People leave about a fifth of a second between turns, less when they
+    cut in and more when they stop to think; the same pause every time is what makes an
+    exchange sound read out."""
+    said = ASIDE.sub(" ", VOCAL_TAG.sub(" ", before.text)).strip()
+    reply = ASIDE.sub(" ", VOCAL_TAG.sub(" ", after.text)).split()
+    if "pause>" in before.text[-16:] or "pause>" in after.text[:16]:
+        return 0.05                                   # the writer already put a pause there
+    if before.speaker == after.speaker:
+        return 0.28                                   # the same host going on: a breath
+    if CUT_OFF.search(said):
+        return 0.03                                   # cut off, or trailing away: the other is straight in
+    if len(reply) <= 3:
+        return 0.06                                   # "Right.", "Oh, come on.": quick
+    if said.endswith("?"):
+        return 0.20                                   # a question gets a beat of thought
+    return 0.12
+
+
+def split_asides(text: str) -> tuple[str, list[tuple[float, str]]]:
+    """A line's own words, and each |reaction| in it with how far through those words it comes
+    (0 to 1). Left in the text, a reaction makes the speech engine stop the speaker and say
+    it in a stock voice of its own; taken out, the other host can say it under the line
+    (audio.lay_under)."""
+    spoken = lambda s: len(" ".join(VOCAL_TAG.sub("", s).split()))  # noqa: E731
+    total = spoken(ASIDE.sub(" ", text)) or 1
+    asides, before, last = [], 0, 0
+    for m in ASIDE.finditer(text):
+        before += spoken(text[last:m.start()])
+        last = m.end()
+        words = " ".join(m.group()[1:-1].split())
+        if words:
+            asides.append((min(1.0, before / total), words))
+    main = re.sub(r"\s+([,.;:!?])", r"\1", " ".join(ASIDE.sub(" ", text).split()))
+    return main, asides
+
 
 READY, STALE, STOPPED, INTERRUPTED = "ready", "stale", "stopped", "interrupted"
 
@@ -669,7 +715,12 @@ class ShowRunner:
                 return STALE
             if self.end_urgent:
                 return READY
-            if self.room.clock.ahead_s() <= self.settings.low_water_seconds:
+            low_water = self.settings.low_water_seconds
+            if self.settings.speech_by_turn:
+                # A turn is voiced whole before any of it plays, so speech takes longer to
+                # start (speech_lag_s is measured): begin that much sooner.
+                low_water = max(low_water, self.speech_lag_s + TURN_HEADROOM_SECONDS)
+            if self.room.clock.ahead_s() <= low_water:
                 return READY
             try:
                 await asyncio.wait_for(self.room.wake.wait(), timeout=0.5)
@@ -855,6 +906,64 @@ class ShowRunner:
             "interrupt": draft.interrupt,
         })
 
+    async def _collect_speech(self, line: Line | list[Line], voice: list[Host], first_wait: float) -> bytes:
+        """All the audio of one line (or of several by the same host, voiced as one), with the
+        same stall limits as a streamed line."""
+        stream = self.gemini.stream_speech(line if isinstance(line, list) else [line], voice)
+        out, got = bytearray(), False
+        try:
+            while True:
+                try:
+                    chunk = await asyncio.wait_for(anext(stream), SPEECH_STALL_SECONDS if got else first_wait)
+                except StopAsyncIteration:
+                    return bytes(out)
+                got = True
+                out += chunk
+        finally:
+            with contextlib.suppress(Exception):
+                await stream.aclose()
+
+    async def _voice_under(self, line: Line, voice: list[Host], asides: list[tuple[float, str]],
+                           other: Host, first_wait: float) -> bytes:
+        """A line with the other host's reactions under it: the line and each reaction are
+        voiced separately, each in its own host's voice, then mixed. The speaker never
+        stops for a reaction. One that can't be voiced is left out; the line still plays."""
+        said = [asyncio.create_task(self._collect_speech(line, voice, first_wait))]
+        said += [asyncio.create_task(self._collect_speech(
+            Line(speaker=other.name, text=words, style=ASIDE_NOTE), [other], first_wait)) for _, words in asides]
+        try:
+            main = await said[0]
+            under = await asyncio.gather(*said[1:], return_exceptions=True)
+        finally:
+            for t in said:
+                t.cancel()
+        reactions = [(where, pcm) for (where, _), pcm in zip(asides, under) if isinstance(pcm, bytes) and pcm]
+        if len(reactions) < len(asides):
+            log.warning("a reaction under a line couldn't be voiced; the line plays without it")
+        return await asyncio.to_thread(lay_under, main, reactions, self.rate) if reactions else main
+
+    def _turns(self, lines: list[Line], waiting: bool = False) -> list[list[int]]:
+        """The segment's lines grouped into runs by the same host, each run short enough to
+        voice in one call without the listener waiting on it (settings.speech_turn_words).
+
+        waiting: the listener has nothing left to hear (the answer to an interruption, the
+        first words of the show). A turn is voiced whole before any of it plays, which
+        measured about 6 s more silence there, so the first line goes on its own and starts
+        at once; the turn carries on from the second line."""
+        turns: list[list[int]] = []
+        words = 0
+        for i, line in enumerate(lines):
+            n = len(ASIDE.sub(" ", VOCAL_TAG.sub(" ", line.text)).split())
+            alone = waiting and i == 1
+            if (turns and not alone and lines[turns[-1][0]].speaker == line.speaker
+                    and words + n <= self.settings.speech_turn_words):
+                turns[-1].append(i)
+                words += n
+            else:
+                turns.append([i])
+                words = n
+        return turns
+
     async def _speak(self, draft: Draft) -> None:
         """Voice the segment a line at a time, each line in its own speaker's voice, a few
         lines ahead in parallel, pushed in order. Every line's first sample is announced
@@ -885,11 +994,28 @@ class ShowRunner:
                 line = draft.lines[i]
                 voice = [by_name.get(line.speaker, hosts[0])]
                 first_wait = SPEECH_STALL_SECONDS * 2 / 3
+                # A |reaction| is the other host's, said under the line; with one host there
+                # is nobody to say it, so it is dropped.
+                own, asides = split_asides(line.text)
+                other = next((h for h in hosts if h.name != voice[0].name), None)
+                if not own:                       # nothing but a reaction: it is the line
+                    own, asides = " ".join(words for _, words in asides), []
+                if own != line.text:
+                    line = line.model_copy(update={"text": own})
+                if other is None:
+                    asides = []
                 async with gate:   # first come, first served: earlier lines go first
                     for attempt in range(LINE_TRIES):
                         got = False
-                        stream = self.gemini.stream_speech([line], voice)
+                        stream = None
                         try:
+                            if asides:
+                                pcm = await self._voice_under(line, voice, asides, other, first_wait)
+                                for at in range(0, len(pcm), ASIDE_CHUNK):
+                                    queues[i].put_nowait(pcm[at:at + ASIDE_CHUNK])
+                                queues[i].put_nowait(None)
+                                return
+                            stream = self.gemini.stream_speech([line], voice)
                             while True:
                                 try:
                                     chunk = await asyncio.wait_for(
@@ -909,13 +1035,80 @@ class ShowRunner:
                             why = "no audio yet" if isinstance(exc, TimeoutError) else str(exc)
                             log.warning("speech for segment %d line %d: %s; asking again", draft.seq, i, why)
                         finally:
-                            with contextlib.suppress(Exception):
-                                await stream.aclose()
+                            if stream is not None:
+                                with contextlib.suppress(Exception):
+                                    await stream.aclose()
 
-            tasks = [asyncio.create_task(fetch(i)) for i in range(len(draft.lines))]
+            joined: set[int] = set()     # lines that carry on a turn voiced whole: no gap before them
+
+            async def fetch_turn(idx: list[int]) -> None:
+                """Voice a host's run of lines in one call and cut it back into lines
+                (audio.cut_turn), so it sounds like one person carrying a thought and not a
+                fresh start at every line. Anything that goes wrong, and the lines are voiced
+                one by one as before."""
+                voice = [by_name.get(draft.lines[idx[0]].speaker, hosts[0])]
+                other = next((h for h in hosts if h.name != voice[0].name), None)
+                split = [split_asides(draft.lines[i].text) for i in idx]
+                clips: list[bytes] | None = None
+                if all(own for own, _ in split):
+                    said = [draft.lines[i].model_copy(update={"text": own}) for i, (own, _) in zip(idx, split)]
+                    weights = [len("".join(VOCAL_TAG.sub("", own).split())) for own, _ in split]
+                    async with gate:
+                        for attempt in range(LINE_TRIES):
+                            try:
+                                pcm = await self._collect_speech(said, voice, SPEECH_STALL_SECONDS * 2 / 3)
+                                clips = await asyncio.to_thread(cut_turn, pcm, weights, self.rate)
+                                if clips is None:
+                                    log.info("segment %d: a turn of %d lines couldn't be cut cleanly; voicing them one by one",
+                                             draft.seq, len(idx))
+                                break
+                            except asyncio.CancelledError:
+                                raise
+                            except Exception as exc:
+                                why = "no audio yet" if isinstance(exc, TimeoutError) else str(exc)
+                                log.warning("speech for segment %d lines %d-%d: %s", draft.seq, idx[0], idx[-1], why)
+                        if clips is not None and other is not None:
+                            for n, (_, asides) in enumerate(split):      # the other host's reactions, under each line
+                                if not asides:
+                                    continue
+                                under = await asyncio.gather(*(self._collect_speech(
+                                    Line(speaker=other.name, text=words, style=ASIDE_NOTE), [other],
+                                    SPEECH_STALL_SECONDS * 2 / 3) for _, words in asides), return_exceptions=True)
+                                got = [(where, p) for (where, _), p in zip(asides, under) if isinstance(p, bytes) and p]
+                                if got:
+                                    clips[n] = await asyncio.to_thread(lay_under, clips[n], got, self.rate)
+                if clips is None:
+                    await asyncio.gather(*(fetch(i) for i in idx))
+                    return
+                joined.update(idx[1:])
+                for i, clip in zip(idx, clips):
+                    for at in range(0, len(clip), ASIDE_CHUNK):
+                        queues[i].put_nowait(clip[at:at + ASIDE_CHUNK])
+                    queues[i].put_nowait(None)
+
+            async def fetch_run(idx: list[int]) -> None:
+                try:
+                    await fetch_turn(idx)
+                except asyncio.CancelledError:
+                    raise
+                except Exception:        # nothing of the turn has been pushed yet: start over, line by line
+                    log.exception("segment %d: voicing lines %d-%d as a turn failed; voicing them one by one",
+                                  draft.seq, idx[0], idx[-1])
+                    joined.difference_update(idx)
+                    await asyncio.gather(*(fetch(i) for i in idx))
+
+            if self.settings.speech_by_turn:
+                waiting = draft.interrupt is not None or self.room.clock.ahead_s() < 1.0
+                turns = self._turns(draft.lines, waiting)
+            else:
+                turns = [[i] for i in range(len(draft.lines))]
+            tasks = [asyncio.create_task(fetch_run(t) if len(t) > 1 else fetch(t[0])) for t in turns]
             try:
+                tight = self.settings.tight_handovers
                 for i in range(len(draft.lines)):
-                    if i:
+                    if i and i not in joined:        # inside a turn the pause is already in the audio
+                        pause = handover_gap(draft.lines[i - 1], draft.lines[i]) if tight else LINE_GAP_SECONDS
+                        gap = b"\x00\x00" * int(pause * self.rate)
                         self.room.push_audio(draft.seq, gap)
                         samples += len(gap) // 2
                     draft.line_starts.append(samples)
@@ -923,27 +1116,39 @@ class ShowRunner:
                     line_at = samples
                     voiced = bytearray()      # this line's audio, to find where the voice is in it
                     carry = b""
+                    trim: EdgeTrim | None = None
+
+                    def play(data: bytes) -> None:
+                        nonlocal samples
+                        if data:
+                            self.room.push_audio(draft.seq, data)
+                            voiced.extend(data)
+                            samples += len(data) // 2
                     while True:
                         # fetch() has its own stall checks and retries; this only guards against
                         # waiting forever (longer than all of a line's tries could take)
                         chunk = await asyncio.wait_for(queues[i].get(), SPEECH_STALL_SECONDS * (LINE_TRIES + 1))
                         if chunk is None:
+                            if trim is not None:
+                                play(trim.finish())
                             break
                         if isinstance(chunk, Exception):
                             raise chunk
                         if self._stopped:
                             return False
-                        if not samples and not carry:
+                        if not samples and not carry and trim is None:
                             lag = time.monotonic() - started
                             self.speech_lag_s = 0.5 * self.speech_lag_s + 0.5 * lag
                             log.info("segment %d speech started after %.1fs", draft.seq, lag)
+                        if trim is None and tight:
+                            # the silence at each end of the line comes off, except where the line
+                            # carries on a turn voiced whole: there the pause is the speaker's own
+                            trim = EdgeTrim(self.rate, lead=i not in joined, tail=(i + 1) not in joined)
                         data = carry + chunk
                         cut = len(data) - (len(data) % 2)  # keep 16-bit samples whole
                         carry = data[cut:]
                         if cut:
-                            self.room.push_audio(draft.seq, data[:cut])
-                            voiced += data[:cut]
-                            samples += cut // 2
+                            play(trim.feed(data[:cut]) if trim is not None else data[:cut])
                     # The line is all here (usually well before it has played): say where the
                     # voice is in it, so the captions can pace their words by it.
                     try:
@@ -1119,6 +1324,8 @@ class ShowRunner:
         self._announce(d)
         d.line_starts = [0]
         self.room.publish({"type": "line", "seq": d.seq, "idx": 0, "at": 0})
+        # a beat first: the host was cut off, then reacts. Run together it sounds like a splice.
+        pcm = b"\x00\x00" * int(STINGER_BEAT_SECONDS * self.rate) + pcm
         self.room.push_audio(d.seq, pcm)
         d.samples = len(pcm) // 2
         self.room.publish({"type": "segment_end", "seq": d.seq, "samples": d.samples})
@@ -1311,7 +1518,7 @@ class ShowRunner:
         log.info("research for %r came back in %.1fs, %d sources", query, time.monotonic() - started,
                  len(found.sources))
         item = ContextItem(
-            kind="research", name=query[:120], text=found.text, when="now", cite=True,
+            kind="research", name=query[:120], text=found.text, when="now", cite=self.req.cite,
             added_by="the research desk", for_beat=beat, comment_id=comment.id if comment else None,
             sources=found.sources, queries=found.queries, search_suggestions=found.suggestions,
         )

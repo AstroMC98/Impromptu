@@ -39,6 +39,16 @@ class Settings(BaseSettings):
     # seconds from the end of the voiced audio. Anything written but not yet
     # voiced can still be rewritten to fit in a comment, new context or a restyle.
     low_water_seconds: float = 8.0
+    # Voice a host's run of lines in one call, then cut it back into lines (audio.cut_turn),
+    # instead of a call per line. One call sounds like one person carrying a thought; a call
+    # per line starts over at every join. The cost: a turn is voiced whole before any of it
+    # plays, so the next segment is started earlier to make up for it. Off = a call per line.
+    # Take the speech engine's silence off the ends of each line and set the pause between
+    # lines by what is being said (show.handover_gap). Off, every change of speaker carries
+    # 0.5 to 1 s of dead air, which is what made two hosts sound like they were reading in turn.
+    tight_handovers: bool = True
+    speech_by_turn: bool = False
+    speech_turn_words: int = 90          # a longer run is split, so no turn takes too long to voice
     # How many times a finished draft may be thrown away to fit in new input.
     max_rewrites: int = 2
 

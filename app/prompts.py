@@ -67,9 +67,13 @@ words. A vocal sound or two is fine: {tags}
 said before the real reply: 2 to 6 words each, in the STYLE and in character, never
 a full answer. Give one or two per kind: `ask` (a question came in, e.g. "Ooh, good
 question."), `deeper` (they want more on this), `steer` (they want a change of
-direction) and `move_on` (they want to skip ahead). Spread them across the hosts.
-- Write everything in {language}.{research}
-{direction}{playbook}
+direction) and `move_on` (they want to skip ahead). Spread them across the hosts. They
+are voiced ahead of time and can land anywhere, straight after a host is cut off
+mid-thought, so each one has to make sense with no context: it acknowledges the producer
+("Oh, hang on.", "Sure, let's dig in.", "Okay, changing course.") and says nothing about
+the topic.
+- Write everything in {language}.{variety}{research}
+{direction}{conversation}{playbook}{stance}
 STYLE:
 {style}"""
 
@@ -99,7 +103,7 @@ WRITER_SYSTEM = """\
 {intro}
 
 LANGUAGE: {language}
-
+{variety}
 How to write lines:
 - Write for the ear: natural spoken {language} with contractions, reactions, \
 interruptions and small disfluencies. No stage directions, markdown, emojis, or \
@@ -109,13 +113,18 @@ speaker labels inside the text.
 fine for one host to take two lines in a row now and then.
 - `text` is read aloud verbatim. You may drop in these vocal sounds where they \
 would really happen, a few per segment at most: {tags}
-- For a quick reaction from the other host in the middle of a line, wrap it in \
-pipes, for example: "So he just left |no way| without telling anyone." At most \
-one or two per segment.
-- `style` is an optional delivery note of five words or fewer, such as \
-"whispering" or "barely holding it together". Leave it empty for most lines.
+- For a quick reaction from the other host while one is talking, wrap it in pipes: \
+"So he just left, |no way| without telling anyone." It is heard quietly under the \
+speaker, who doesn't stop for it. Put it where a clause ends, after a comma or a full \
+stop, never in the middle of one. It is one to three words that only react ("mm-hm", \
+"no way", "right", "wow"), never new information, a question or a joke: those are \
+lines of their own. At most one or two per segment, and none in a show with one host.
+- `style` is an optional delivery note: one mood, such as "sincere", "wry", "warm" or \
+"whispering". Leave it empty for most lines. Each line is voiced on its own, and a note \
+about speed, loudness or surprise ("fast", "quiet", "incredulous") changes the voice so \
+much that the host sounds like someone else; put those in the words instead.
 - Never repeat a joke, fact or point that is already in the transcript.
-{live_rules}
+{conversation}{live_rules}
 HOSTS:
 {hosts}
 {direction}
@@ -123,7 +132,7 @@ SHOW: {title}. {tagline}
 
 EPISODE PLAN:
 {beats}
-{added_context}{playbook}
+{added_context}{playbook}{stance}
 STYLE:
 {style}"""
 
@@ -384,7 +393,11 @@ def planner_system(req: ShowRequest, source: str, research_beats: int = 0) -> st
         intro_line=(f' Work in the show\'s own intro line, keeping its words: "{req.intro_line.strip()}".'
                     if req.intro_line.strip() else "") + intro_opening(req.intro_style),
         direction=_direction(req),
+        conversation=craft.conversation_block(len(req.hosts)),
+        # on the same bullet as the language, as one paragraph
+        variety=(" " + " ".join(craft.variety_block(req.language).split())).rstrip(),
         playbook=craft.plan_block(req.style),
+        stance=craft.stance_block(req.stance, req.cite),
         research=PLANNER_RESEARCH.format(n=research_beats) if req.research and research_beats else "",
         beat_range=beats,
         minutes=req.minutes,
@@ -470,6 +483,8 @@ def writer_system(
     """Changes only when context is added or the style changes; see WRITER_SYSTEM."""
     return source_block(source) + WRITER_SYSTEM.format(
         intro=WRITER_INTRO[req.mode],
+        conversation=craft.conversation_block(len(plan.hosts)),
+        variety=craft.variety_block(req.language),
         live_rules=(WRITER_LIVE_RULES.format(research=WRITER_RESEARCH if req.research else "")
                     if req.mode == "live" else ""),
         direction=_direction(req),
@@ -483,6 +498,7 @@ def writer_system(
         added_context=format_context(context),
         # The style in force, not the one the pod started with: a restyle drops the playbook.
         playbook=craft.write_block(style),
+        stance=craft.stance_block(req.stance, req.cite),
         tags=" ".join(VOCAL_TAGS),
     ) + hard_rules(req.hard_rules)
 
@@ -507,7 +523,13 @@ def _comment_line(c: ListenerComment) -> str:
     return line
 
 
-def writer_input(ctx: SegmentContext, plan: ShowPlan) -> str:
+def writer_input(ctx: SegmentContext, plan: ShowPlan, stance: str = "expert", cite: bool = True) -> str:
+    asked = _writer_input(ctx, plan)
+    again = craft.stance_reminder(stance, cite)      # nothing on a pod that left both choices alone
+    return f"{asked}\n\n{again}" if again else asked
+
+
+def _writer_input(ctx: SegmentContext, plan: ShowPlan) -> str:
     parts: list[str] = []
     total = len(plan.beats)
     beat = plan.beats[min(ctx.beat_index, total - 1)]
@@ -608,7 +630,13 @@ def writer_input(ctx: SegmentContext, plan: ShowPlan) -> str:
         return "\n\n".join(parts)
 
     if ctx.words_wanted:
-        parts.append(f"Write the next {ctx.lines_wanted} lines, about {ctx.words_wanted} words in all.")
+        if len(plan.hosts) > 1:      # turns of a few words are lines too: the words are the budget
+            if not ctx.must_end:
+                parts.append(craft.conversation_move(len(ctx.transcript)))
+            parts.append(f"Write about {ctx.words_wanted} words: around {ctx.lines_wanted} lines, more when "
+                         "some of them are only a few words.")
+        else:
+            parts.append(f"Write the next {ctx.lines_wanted} lines, about {ctx.words_wanted} words in all.")
     else:
         parts.append(f"Write the next {ctx.lines_wanted} lines.")
     return "\n\n".join(parts)

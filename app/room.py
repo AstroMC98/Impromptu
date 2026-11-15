@@ -34,7 +34,7 @@ from typing import Callable
 from fastapi import WebSocket
 
 from . import memory
-from .audio import Mp3Writer, PcmWindow
+from .audio import Mp3Writer, PcmWindow, phrase_end
 from .catalog import PRESETS_BY_ID, accent_for, style_label
 from .clock import LiveClock, RenderClock
 from .config import Settings
@@ -52,6 +52,9 @@ from .store import Persister, Store
 log = logging.getLogger("podcasts.room")
 
 TICK_SECONDS = 0.5
+CUT_REACH_SECONDS = 2.5   # an interruption may give up this much heard audio to end on a finished phrase
+                          # (less than MP3_LAG_SECONDS: only audio the recording hasn't taken can go)
+CUT_FADE_SECONDS = 0.12   # otherwise the cut-off voice fades over this long in the recording
 CLOCK_BROADCAST_SECONDS = 2.0
 MP3_LAG_SECONDS = 3.0   # the recording trails the live playhead, so an interruption can still cut
 INTERRUPT_ERRORS = {
@@ -509,9 +512,26 @@ class ShowRoom:
         if any(c.playing for c in self.conns.values() if c is not conn):
             at = int(self.clock.live)  # others share this timeline: cut at the live edge, not behind it
         at = min(max(at, self._mp3_upto), self.clock.audio_end)  # what's recorded was heard
+        at = self._clean_cut(at)
         err = self.runner.interrupt(kind, text, at)
         if err:
             conn.error(err, INTERRUPT_ERRORS[err])
+
+    def _clean_cut(self, at: int) -> int:
+        """Where to cut the hosts off for an interruption at `at`: the end of the last phrase
+        they finished in the moment before it, so the recording doesn't stop in the middle
+        of a word. Only audio the recording hasn't taken yet can be given up, and never more
+        than CUT_REACH_SECONDS; with no phrase end in reach the cut stays where it is (and
+        truncate() fades it)."""
+        low = max(self._mp3_upto, at - int(CUT_REACH_SECONDS * self.rate), self.pcm.start or 0)
+        if at - low < self.rate // 5:
+            return at
+        try:
+            keep = phrase_end(self.pcm.read(low, at), self.rate)
+        except Exception:
+            log.exception("show %s: couldn't look for a clean place to cut", self.id)
+            return at
+        return at if keep is None else low + keep
 
     def truncate(self, at: int, keep_seq: int, cut: dict | None) -> None:
         """RoomPort: the producer interrupted at `at`. Audio voiced after it was never
@@ -520,6 +540,9 @@ class ShowRoom:
         self.clock.audio_end = at
         self.clock.live = min(self.clock.live, float(at))
         self.pcm.truncate(at)
+        # In the recording (and for anyone who joins late) the voice lets go rather than
+        # stopping dead. Live listeners have already heard this, cut by their own player.
+        self.pcm.fade_out(max(self._mp3_upto, at - int(CUT_FADE_SECONDS * self.rate)), at)
         for seq in [s for s in self.segments if s > keep_seq]:
             del self.segments[seq]
             self.persist.delete_segment(seq)

@@ -505,6 +505,11 @@ LANGUAGE_CODES = {
     "hindi": "hi", "indonesian": "id", "bahasa indonesia": "id", "malay": "ms", "thai": "th",
     "vietnamese": "vi", "arabic": "ar", "russian": "ru", "turkish": "tr", "polish": "pl", "swedish": "sv",
 }
+# What the language picker offers (static/js/language.js): the first few as one-tap chips,
+# the rest as suggestions when someone types another. Any language can still be typed.
+LANGUAGES_COMMON = ["English", "Filipino", "Spanish", "Chinese", "Japanese", "Korean", "French", "Hindi"]
+LANGUAGES_MORE = ["Arabic", "Cantonese", "Dutch", "German", "Indonesian", "Italian", "Malay", "Polish",
+                  "Portuguese", "Russian", "Swedish", "Thai", "Turkish", "Vietnamese"]
 _BCP47 = re.compile(r"^[a-z]{2,3}(-[A-Za-z0-9]{2,8})*$")
 
 

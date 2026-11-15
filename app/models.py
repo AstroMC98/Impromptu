@@ -64,6 +64,14 @@ class ShowRequest(BaseModel):
     # Research: the hosts look things up (Google Search) when a call-in or a chapter
     # needs facts the source doesn't have. Costs extra credits.
     research: bool = False
+    # How the hosts talk about the subject. expert: with authority, as their personas do.
+    # regular: as people who read about it like anyone else, with their own reactions and
+    # opinions (craft.STANCE_REGULAR). Works with any style or template.
+    stance: Literal["expert", "regular"] = "expert"
+    # Say on air where facts come from (an outlet, a study, who found it). Off: the hosts
+    # use what they know and what they look up without naming where it's from
+    # (craft.NO_CITE); the sources are still listed with the pod.
+    cite: bool = True
     # recorded: written and voiced ahead of time (a voice memo's pod), so the
     # prompts leave out call-ins and the other live-only rules.
     mode: Literal["live", "recorded"] = "live"
@@ -191,6 +199,82 @@ class StyleIn(BaseModel):
     name: str = Field(min_length=1, max_length=40)
     prompt: str = Field(min_length=1, max_length=2_000)
     accent: str = Field(default="#2F6BD0", pattern=r"^#[0-9A-Fa-f]{6}$")
+
+
+class RulebookIn(BaseModel):
+    """A named set of hard rules its owner keeps, to bring into any pod or call."""
+    name: str = Field(min_length=1, max_length=40)
+    rules: list[str] = Field(min_length=1, max_length=40)
+
+    @field_validator("rules")
+    @classmethod
+    def _rules(cls, v: list[str]) -> list[str]:
+        cleaned = _clean_rules(v)
+        if not cleaned:
+            raise ValueError("A rulebook needs at least one rule.")
+        return cleaned
+
+
+class SetupIn(BaseModel):
+    """A whole pod setup its owner keeps under a name: everything on the New pod screen but
+    the topic. Bringing one in fills the screen; nothing here reaches a prompt by itself."""
+    name: str = Field(min_length=1, max_length=40)
+    pick_kind: Literal["preset", "style", "template", "own"] = "preset"
+    pick_id: str = Field(default="", max_length=80)      # a vibe, one of your styles, or a template
+    own: str = Field(default="", max_length=2_000)       # a style described on the spot
+    hosts: list[HostRequest] = Field(min_length=1, max_length=2)
+    minutes: int = Field(default=10, ge=2, le=15)
+    language: str = Field(default="English", min_length=1, max_length=40)
+    research: bool = False
+    cite: bool = True
+    stance: Literal["expert", "regular"] = "expert"
+    hard_rules: list[str] = Field(default_factory=list, max_length=40)
+    visibility: Literal["private", "connections", "public"] = "private"
+
+    @field_validator("hard_rules")
+    @classmethod
+    def _rules(cls, v: list[str]) -> list[str]:
+        return _clean_rules(v)
+
+    @field_validator("hosts")
+    @classmethod
+    def _no_private_notes(cls, v: list[HostRequest]) -> list[HostRequest]:
+        # a host's private notes belong to one pod (or to a saved persona), not to a setup
+        return [h.model_copy(update={"context": ""}) for h in v]
+
+
+class CallSetupIn(BaseModel):
+    """A whole co-host call setup its owner keeps under a name: everything on the Co-host
+    screen but the topic and the notes."""
+    name: str = Field(min_length=1, max_length=40)
+    host: HostRequest
+    mode: Literal["banter", "interview", "talkshow", "debate", "roleplay", "educate"] = "banter"
+    minutes: int = Field(default=10, ge=2, le=15)
+    language: str = Field(default="English", min_length=1, max_length=40)
+    use_memory: bool = False
+    hard_rules: list[str] = Field(default_factory=list, max_length=40)
+    visibility: Literal["private", "connections", "public"] = "private"
+
+    @field_validator("hard_rules")
+    @classmethod
+    def _rules(cls, v: list[str]) -> list[str]:
+        return _clean_rules(v)
+
+    @field_validator("host")
+    @classmethod
+    def _no_private_notes(cls, v: HostRequest) -> HostRequest:
+        return v.model_copy(update={"context": ""})
+
+
+class MemoSetupIn(BaseModel):
+    """A voice-memo setup its owner keeps under a name: what to make of a memo, without the memo."""
+    name: str = Field(min_length=1, max_length=40)
+    minutes: int = Field(default=15, ge=2, le=15)
+    music: str = Field(default="auto", max_length=80)       # auto | none | generate | one of your themes
+    template: str = Field(default="", max_length=80)        # "" = the format the memo suggests
+    review: bool = False
+    language: str = Field(default="", max_length=40)        # "" = the memo's own
+    visibility: Literal["private", "connections", "public"] = "private"
 
 
 # ---- What the planner returns -----------------------------------------------

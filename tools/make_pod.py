@@ -41,7 +41,66 @@ def _args() -> argparse.Namespace:
     p.add_argument("--owner", default=DEFAULT_OWNER, help=f"email of the local account that owns it (default {DEFAULT_OWNER})")
     p.add_argument("--language", default="English")
     p.add_argument("--script", help="also write the script to this Markdown file")
+    p.add_argument("--style", help="a style of your own in place of the template's (its hosts are kept); "
+                                   "@path reads it from a file. A changed style gets no format playbook.")
+    p.add_argument("--style-label", default="Custom style", help="what to call that style in the library")
+    p.add_argument("--names", help="other names for the template's hosts, in order, separated by commas "
+                                   "(their voices and personas are kept)")
+    p.add_argument("--stance", choices=["expert", "regular"], default="expert",
+                   help="how the hosts talk about the subject: as experts (default) or as regular people")
+    p.add_argument("--no-cite", action="store_true", help="the hosts don't name where facts come from")
+    p.add_argument("--live", action="store_true",
+                   help="play it in real time to a pretend listener (the producer), the way a live pod runs, "
+                        "instead of as fast as the models allow; reports any time the show ran dry")
+    p.add_argument("--interrupt", action="append", default=[], metavar="SECONDS:KIND[:TEXT]",
+                   help="with --live: the producer cuts in that many seconds into the show. KIND is ask, deeper, "
+                        "steer or move_on; ask and steer need TEXT. Repeatable.")
     return p.parse_args()
+
+
+class _NoSocket:
+    """Where the pretend listener's audio and events go: nowhere."""
+
+    async def send_bytes(self, _data: bytes) -> None: ...
+    async def send_text(self, _text: str) -> None: ...
+    async def close(self, _code: int = 1000) -> None: ...
+
+
+async def _listen(room, owner: dict, interrupts: list[str]) -> dict:
+    """Sit in the room as the producer, playing, until the show ends. Cut in when told to.
+    Returns how long the show ran dry (the listener caught up with the voiced audio)."""
+    from app.room import Conn
+
+    todo = []
+    for spec in interrupts:
+        at, kind, *text = spec.split(":", 2)
+        todo.append((float(at), kind, text[0] if text else ""))
+    todo.sort()
+    conn = Conn(_NoSocket(), "producer", owner.get("name", "Producer"), "127.0.0.1", uid=owner["uid"])
+    room.join(conn, None, None)
+    room.handle(conn, {"type": "player", "playing": True})
+    dry = worst = run = 0.0
+    step, last = 0.25, time.monotonic()
+    done: list[str] = []
+    while not room.finalized.is_set():
+        await asyncio.sleep(step)
+        now = time.monotonic()
+        live = room.clock.tick() / room.rate
+        # dry: there is a show on, somebody is listening, and nothing is left to play
+        if room.state in {"live", "holding"} and room.clock.audio_end and room.clock.ahead_s() <= 0.05:
+            dry += now - last
+            run += now - last
+            worst = max(worst, run)
+        else:
+            run = 0.0
+        last = now
+        while todo and live >= todo[0][0]:
+            at, kind, text = todo.pop(0)
+            room.handle(conn, {"type": "interrupt", "kind": kind, "text": text, "at": int(room.clock.live)})
+            done.append(f"{kind} at {live:.0f}s")
+            print(f"  -> the producer cut in ({kind}) at {live:.0f}s: {text}", flush=True)
+    room.leave(conn)
+    return {"dry": dry, "worst": worst, "interrupts": done, "missed": [f"{k} at {a:.0f}s" for a, k, _ in todo]}
 
 
 async def _source(args: argparse.Namespace) -> tuple[str, list[str]]:
@@ -88,9 +147,16 @@ async def main() -> int:
               f"Local accounts: {known}", file=sys.stderr)
         return 2
 
+    if args.style:
+        style = (pathlib.Path(args.style[1:]).read_text(encoding="utf-8") if args.style.startswith("@") else args.style)
+        fields = {**fields, "style": " ".join(style.split()), "style_label": args.style_label[:40]}
+    if args.names:
+        called = [n.strip() for n in args.names.split(",") if n.strip()]
+        fields = {**fields, "hosts": [{**h, "name": n} for h, n in zip(fields["hosts"], called)] + fields["hosts"][len(called):]}
     source, names = await _source(args)
     source = source[: settings.max_source_chars]
-    req = ShowRequest(source=source, minutes=args.minutes, language=args.language, source_names=names, **fields)
+    req = ShowRequest(source=source, minutes=args.minutes, language=args.language, source_names=names,
+                      stance=args.stance, cite=not args.no_cite, **fields)
     show_id = secrets.token_urlsafe(9)
     now = time.time()
     title = app_main._working_title(req, source)
@@ -139,8 +205,11 @@ async def main() -> int:
           f"for {args.owner} ...", flush=True)
     started = time.monotonic()
     room = ShowRoom(doc=doc, request=req, source=source, gemini=app_main.gemini(), settings=settings, store=store,
-                    on_closed=lambda _id: None, headless=True, intro=theme)
+                    on_closed=lambda _id: None, headless=not args.live, intro=theme)
+    heard: dict = {}
     try:
+        if args.live:
+            heard = await _listen(room, owner, args.interrupt)
         while not room.finalized.is_set():
             try:
                 await asyncio.wait_for(room.finalized.wait(), timeout=20)
@@ -155,6 +224,10 @@ async def main() -> int:
     done = room.doc
     print(f"{done.get('status')} ({done.get('ended_reason')}): \"{done.get('title')}\", "
           f"{done.get('duration_s', 0):.0f}s of audio, made in {time.monotonic() - started:.0f}s")
+    if heard:
+        print(f"  live: ran dry for {heard['dry']:.1f}s in all (longest stretch {heard['worst']:.1f}s) | "
+              f"cut in: {', '.join(heard['interrupts']) or 'never'}"
+              + (f" | never reached: {', '.join(heard['missed'])}" if heard["missed"] else ""))
     print(f"  listen: /show/{show_id} in the local app, signed in as {args.owner}")
     if args.script:
         pathlib.Path(args.script).write_text(_script(done, segments), encoding="utf-8")

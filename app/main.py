@@ -1,7 +1,7 @@
 """HTTP + WebSocket surface.
 
 Pages (all serve the single-page UI)
-GET  /  /explore  /discover  /following  /new  /login  /personas  /styles  /connections  /admin  /briefings
+GET  /  /explore  /discover  /following  /new  /login  /personas  /styles  /rulebooks  /connections  /admin  /briefings
 GET  /albums  /stats  /show/{id}  /show/{id}/stats  /album/{id}  /creator/{uid}  /invite/{uid}
 GET  /memo  /intro                         make a pod from a voice memo; your show intro
 GET  /cohost  /cohost/{id}               co-host live: set up a call, then the call itself
@@ -16,6 +16,10 @@ GET    /api/me    /api/me/ledger         your account, pending requests, credit 
 POST   /api/me/credits/reset             demo: top your credits back up to DEMO_RESET_CREDITS
 GET|POST /api/personas  PUT|DELETE /api/personas/{id}   your speaker personas (with private notes)
 GET|POST /api/styles    PUT|DELETE /api/styles/{id}     your styles
+GET|POST /api/rulebooks PUT|DELETE /api/rulebooks/{id}  your rulebooks: named sets of hard rules
+GET|POST /api/setups    PUT|DELETE /api/setups/{id}     your setups: a whole New pod screen kept under a name
+GET|POST /api/callsetups PUT|DELETE /api/callsetups/{id} the same for the Co-host screen
+GET|POST /api/memosetups PUT|DELETE /api/memosetups/{id} and for the Voice memo screen
 GET    /api/connections                  connected, incoming, outgoing
 POST   /api/connections {email|uid}      send (or accept) a request
 POST   /api/connections/{uid}/accept     DELETE /api/connections/{uid}
@@ -125,7 +129,8 @@ from . import briefing
 from . import wake as wake_mod
 from . import watch as watch_mod
 from .catalog import (
-    COHOST_MODES, COHOST_MODES_BY_ID, GENDERS, HOST_COLORS, INTRO_OPENINGS, INTRO_OPENINGS_BY_ID, MUSIC_MOODS, PERSONA_PRESETS, STYLE_PRESETS, TEMPLATES,
+    COHOST_MODES, COHOST_MODES_BY_ID, GENDERS, HOST_COLORS, INTRO_OPENINGS, INTRO_OPENINGS_BY_ID, LANGUAGES_COMMON,
+    LANGUAGES_MORE, MUSIC_MOODS, PERSONA_PRESETS, STYLE_PRESETS, TEMPLATES,
     TEMPLATES_BY_ID, VOICE_GENDER, VOICE_INFO, VOICES, accent_for, music_mood_for, style_label,
 )
 from .cohost import FRAME_BYTES, CohostSession, Cohosts, cast_cohost, mic_bucket
@@ -136,9 +141,9 @@ from .limits import (
 from .llm import Gemini
 from .mixer import intro_sting
 from .models import (
-    NOTES_CHARS, AlbumIn, CohostNotes, ContextItem, HostRequest, MemoOptions, NewCohost, NewShow, Organize,
+    NOTES_CHARS, AlbumIn, CallSetupIn, CohostNotes, ContextItem, HostRequest, MemoOptions, MemoSetupIn, NewCohost, NewShow, Organize,
     PersonaIn, ProduceMemo,
-    ShareSettings, ShowIntroIn, ShowRequest, StyleIn,
+    RulebookIn, SetupIn, ShareSettings, ShowIntroIn, ShowRequest, StyleIn,
 )
 from .music import MINE, Library, theme_for
 from .room import Conn, Rooms, ShowRoom, style_revisions
@@ -640,6 +645,7 @@ async def favicon() -> FileResponse:
 @app.get("/memory")
 @app.get("/notebook")
 @app.get("/styles")
+@app.get("/rulebooks")
 @app.get("/connections")
 @app.get("/admin")
 async def page(request: Request) -> HTMLResponse:
@@ -681,6 +687,7 @@ async def options(request: Request) -> dict:
         "cohost_source_chars": settings.cohost_source_chars,
         "cohost_notes_max_chars": settings.cohost_notes_max_chars,
         "host_colors": HOST_COLORS,
+        "languages": {"common": LANGUAGES_COMMON, "more": LANGUAGES_MORE},
         "file_types": SUPPORTED,
         "image_types": IMAGE_EXTENSIONS,
         "max_source_chars": settings.max_source_chars,
@@ -1168,6 +1175,10 @@ async def forget_memory(memory_id: str, request: Request) -> dict:
     await store.delete_item(user.uid, memory.KIND, memory_id)
     return {"ok": True}
 _saved_item_routes("styles", StyleIn, "style")
+_saved_item_routes("rulebooks", RulebookIn, "rulebook")
+_saved_item_routes("setups", SetupIn, "setup")
+_saved_item_routes("callsetups", CallSetupIn, "setup")
+_saved_item_routes("memosetups", MemoSetupIn, "setup")
 
 
 # ---- connections ---------------------------------------------------------------------
