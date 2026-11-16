@@ -17,6 +17,7 @@
 #   SIGNUP_CREDITS         default 0 (new accounts are free accounts)
 #   DEMO_RESET_CREDITS     default 30: anyone can top up to this from the You page; 0 turns it off
 #   GEMINI_API_KEY         asked for on the first run if not set; kept in Secret Manager
+#   MEMORY                 default 4Gi: the Cloud Run instance's memory
 # To change the Gemini key later:
 #   printf '%s' 'new key' | gcloud secrets versions add gemini-api-key --data-file=- --project PROJECT_ID
 # then re-run this script (Cloud Run reads :latest at deploy time).
@@ -30,6 +31,7 @@ ADMIN_EMAILS="${ADMIN_EMAILS:?Set ADMIN_EMAILS, e.g. you@example.com}"
 FIREBASE_AUTH_DOMAIN="${FIREBASE_AUTH_DOMAIN:-${PROJECT_ID}.firebaseapp.com}"
 SIGNUP_CREDITS="${SIGNUP_CREDITS:-0}"
 DEMO_RESET_CREDITS="${DEMO_RESET_CREDITS:-30}"
+MEMORY="${MEMORY:-4Gi}"     # the live service was raised from 2Gi to 4Gi by hand; keep it there
 SERVICE="podcasts"
 REPO="podcasts"
 BUCKET="${PROJECT_ID}-podcasts"
@@ -161,10 +163,13 @@ ENV_VARS="^|^STORAGE_BACKEND=gcp|GCS_BUCKET=$BUCKET|GCP_PROJECT=$PROJECT_ID|COOK
 ENV_VARS+="|AUTH_MODE=firebase|FIREBASE_PROJECT_ID=$PROJECT_ID|FIREBASE_API_KEY=$FIREBASE_API_KEY"
 ENV_VARS+="|FIREBASE_AUTH_DOMAIN=$FIREBASE_AUTH_DOMAIN|ADMIN_EMAILS=$ADMIN_EMAILS|SIGNUP_CREDITS=$SIGNUP_CREDITS|DEMO_RESET_CREDITS=$DEMO_RESET_CREDITS"
 ENV_VARS+="|PUBLIC_URL=$PUBLIC_URL|WAKE_QUEUE=$WAKE_QUEUE"
+# Custom voices made here are tagged "prod", so the tidy-up never touches ones made locally
+# on the same Gemini key, and the other way round (app/voices.py).
+ENV_VARS+="|VOICE_ENV=prod"
 g run deploy "$SERVICE" \
   --image "$IMAGE" --region "$REGION" --service-account "$RUN_SA" \
   --allow-unauthenticated --execution-environment gen2 \
-  --cpu 2 --memory 2Gi --no-cpu-throttling --cpu-boost \
+  --cpu 2 --memory "$MEMORY" --no-cpu-throttling --cpu-boost \
   --timeout 3600 --concurrency 250 --min-instances 0 --max-instances 1 --session-affinity \
   --set-env-vars "$ENV_VARS" \
   --set-secrets "GEMINI_API_KEY=gemini-api-key:latest,SESSION_SECRET=session-secret:latest"
