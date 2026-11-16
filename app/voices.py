@@ -19,6 +19,7 @@ tidy-up only ever deletes voices its own environment made and never recorded.
 """
 from __future__ import annotations
 
+import asyncio
 import logging
 import time
 from typing import TYPE_CHECKING, Iterable
@@ -119,7 +120,11 @@ async def room_for(store, gemini: Gemini, settings: Settings, uid: str, kind: st
                              "Delete or adjust one of them instead.")
     if kind == "own" and any(v.get("kind") == "own" for v in await mine(store, uid)):
         raise VoiceError("You already have your own voice. Delete it first to record it again.")
-    used = len(await gemini.saved_voices())
+    try:
+        used = len(await gemini.saved_voices())
+    except Exception as exc:  # noqa: BLE001
+        log.warning("couldn't count the project's voices: %s", exc)
+        raise VoiceError("Couldn't reach Google just now. Try again in a minute.", status=502) from exc
     limit = settings.voice_slots - (0 if kind == "house" else settings.voice_reserve)
     if used >= limit:
         raise VoiceError("Impromptu can't keep any more voices right now. Use a studio voice for now.", status=503)
@@ -136,6 +141,28 @@ async def design(store, gemini: Gemini, settings: Settings, *, uid: str, label: 
     description = " ".join(description.split())[:600]
     if len(description) < (3 if base_voice else 8):       # an adjustment can be one word: "Older"
         raise VoiceError("Describe the voice in a sentence: age, how it sounds, the accent.")
+    # The allowance check, Google's ~15 s and the record are one step per person: without the
+    # lock, requests sent at once all pass the check before any is recorded. One lock per
+    # process is enough because the app runs as one instance (deploy.sh: --max-instances 1).
+    async with _user_lock(uid):
+        return await _make(store, gemini, settings, uid=uid, label=label, description=description, gender=gender,
+                           language_code=language_code, persona=persona, kind=kind, base_voice=base_voice,
+                           fallback=fallback, kept=kept, replaces=replaces)
+
+
+_locks: dict[str, asyncio.Lock] = {}
+
+
+def _user_lock(uid: str) -> asyncio.Lock:
+    if len(_locks) > 5_000:                       # forget idle ones
+        for k in [k for k, v in _locks.items() if not v.locked()]:
+            _locks.pop(k, None)
+    return _locks.setdefault(uid, asyncio.Lock())
+
+
+async def _make(store, gemini: Gemini, settings: Settings, *, uid: str, label: str, description: str, gender: str,
+                language_code: str, persona: str, kind: str, base_voice: str, fallback: str, kept: bool,
+                replaces: str) -> tuple[dict, bytes]:
     await room_for(store, gemini, settings, uid, kind, adjusting=bool(replaces))
     prompted: dict = {"input": description}
     if base_voice:

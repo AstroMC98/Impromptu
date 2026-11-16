@@ -143,7 +143,7 @@ from .catalog import (
 from .cohost import FRAME_BYTES, CohostSession, Cohosts, cast_cohost, mic_bucket
 from .config import settings
 from .limits import (
-    COMMENT_CHARS, GUEST_CONTEXT, MEMO_UPLOADS, NAME_CHARS, NOTES_BRIEFS, PRODUCER_CONTEXT, WS_MESSAGE_BYTES, Limiter,
+    COMMENT_CHARS, GUEST_CONTEXT, MEMO_UPLOADS, NAME_CHARS, NOTES_BRIEFS, PRODUCER_CONTEXT, VOICE_MAKES, WS_MESSAGE_BYTES, Limiter,
 )
 from .llm import Gemini
 from .mixer import intro_sting
@@ -1239,12 +1239,19 @@ def _require_custom_voices() -> None:
         raise HTTPException(status_code=404, detail="Designing voices isn't switched on.")
 
 
+def _voice_make_allowed(uid: str) -> None:
+    """Each make or adjust is a paid Gemini call (limits.VOICE_MAKES)."""
+    if not VOICE_MAKES.take(uid):
+        raise HTTPException(status_code=429, detail="You've made a lot of voices just now. Try again in a few minutes.")
+
+
 @app.post("/api/voices")
 async def design_voice(body: VoiceDesignIn, request: Request) -> dict:
     """Make a voice from a description. It waits for /keep; Try again deletes it."""
     _require_custom_voices()
     _require_origin(request)
     user = await require_user(request)
+    _voice_make_allowed(user.uid)
     description, code = voices_mod.with_accent(body.description, body.accent)
     rec, _ = await voices_mod.design(store, gemini(), settings, uid=user.uid, label=body.label or "My voice",
                                      description=description, gender=body.gender, language_code=code, kept=False)
@@ -1257,6 +1264,7 @@ async def adjust_voice(voice_id: str, body: VoiceAdjustIn, request: Request) -> 
     _require_custom_voices()
     _require_origin(request)
     user = await require_user(request)
+    _voice_make_allowed(user.uid)
     rec, _ = await voices_mod.adjust(store, gemini(), settings, uid=user.uid, voice_id=voice_id, instruction=body.instruction)
     return _voice_out(rec)
 

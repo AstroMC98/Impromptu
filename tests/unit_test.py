@@ -2666,6 +2666,27 @@ async def _():
     assert [v["id"] for v in await s.list_items("ann", voices.KIND)] == [second["id"]]
 
 
+@check("custom voices: requests sent at once can't pass the allowance, and making voices is rate limited")
+async def _():
+    from app import voices
+    from app.config import Settings
+    from app.limits import VOICE_MAKES
+
+    class SlowGoogle(_VoiceGoogle):
+        async def create_voice(self, spec):          # Google takes its time, as it does (~15 s)
+            await asyncio.sleep(0.05)
+            return await super().create_voice(spec)
+    s = LocalStore(tempfile.mkdtemp(prefix="voices-"))
+    g, cfg = SlowGoogle(), Settings(voices_per_user=1, voice_slots=50, voice_reserve=0)
+    make = lambda: voices.design(s, g, cfg, uid="ann", label="v", description="A man, warm and slow.", gender="male", kept=False)
+    got = await asyncio.gather(make(), make(), make(), return_exceptions=True)
+    assert sum(1 for r in got if not isinstance(r, Exception)) == 1, got
+    assert len(await s.list_items("ann", voices.KIND)) == 1 and len(g.kept) == 1
+    assert all(isinstance(r, voices.VoiceError) for r in got if isinstance(r, Exception))
+    # the rate limit: a few in a row, then a wait (per person)
+    assert all(VOICE_MAKES.take("rl-ann") for _ in range(6)) and not VOICE_MAKES.take("rl-ann") and VOICE_MAKES.take("rl-bob")
+
+
 @check("custom voices: the planner keeps a host's custom voice, and a co-host call uses its stock stand-in")
 def _():
     from app.cohost import cast_cohost

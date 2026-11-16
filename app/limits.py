@@ -86,3 +86,8 @@ MEMO_UPLOADS = Limiter(rate=1 / 300, burst=3, ttl=6 * 3600)
 
 # Per user. A co-host's brief of long notes reads all of them, before any credits are spent.
 NOTES_BRIEFS = Limiter(rate=1 / 10, burst=3)
+
+# Per user. Making or adjusting a voice is a paid Gemini call, and deleting one (Try again,
+# Undo) frees the allowance, so the allowance alone doesn't bound how often: a few tries in a
+# row, then one every three minutes.
+VOICE_MAKES = Limiter(rate=1 / 180, burst=6, ttl=6 * 3600)
