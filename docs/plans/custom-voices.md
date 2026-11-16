@@ -114,7 +114,7 @@ created_at, last_used
 
 ### 3. Your own voice (You page)
 
-- **Record**, in this order: 10 to 30 seconds of natural speech (prompts on screen to read or talk about),
+- **Record**, in this order: a short passage read aloud, about 20 seconds (decided 2026-11-16: a fixed passage, not free talk),
   then the consent sentence in the language picked, shown word for word. It reuses the voice memo recorder.
 - A checkbox first: "This is my voice and I'm 18 or over."
 - Google checks that both clips are the same real person and that the consent sentence was said. Its
@@ -179,8 +179,11 @@ The House / Yours / Studio shelves from the pitch, replacing today's plain voice
   - a memo pod's template hosts (`memo.build_request`);
   - briefings' premade templates.
   - With `HOUSE_VOICES` off, nothing changes.
-- **Listening check before switching on.** The same 2-minute script with stock and with designed voices, for
-  three templates. Marc listens blind, and the pitch-steadiness measure from Phase 0 runs on both.
+- **Listening check before switching on: done 2026-11-16.** Talk show, Debate night and Idea breakdown, each
+  made with studio and with designed voices, judged blind by Marc. He preferred the designed voices in 2 of 3
+  (Idea breakdown: the studio version had mixed accents; Debate night), and the studio voices for Talk show
+  (Zoe and Dre). Pitch wander agreed: lower with designed voices for Arthur, Zoe (Debate), Ivy and Ravi, a little
+  higher for the Talk show pair, most likely Dre's designed voice.
 - **Tests.** Unit: house voices swap in only when the setting is on and the voice exists, and a missing one
   falls back to the stock voice. Real key: one pod per template with house voices.
 
@@ -210,10 +213,15 @@ The House / Yours / Studio shelves from the pitch, replacing today's plain voice
 
 ### Milestone 5: your own voice, recording and consent
 
-- **5.0, first, half a day: what Google accepts.** Try `voices.create` (replicated) with the recordings a
-  browser can make (WebM/Opus straight from the recorder, and 24 kHz mono WAV made in the page), and record
-  the exact refusal for a sentence that doesn't match. It needs a real person, so Marc records two short clips
-  once. Synthetic speech is refused, so the test can't use our own TTS.
+- **5.0, done 2026-11-16, with Marc's recordings** (a 20 s read passage, the consent sentence, a wrong
+  sentence), as temporary voices (`store=False`, no slot):
+  - **WAV (24 kHz mono, made in the page) and WebM/Opus (the browser's own recording) are both accepted**,
+    in about 4 seconds. The page can send what the recorder makes; no conversion needed.
+  - The voice spoke new lines in Marc's voice.
+  - **A wrong consent sentence is refused after about 18 s, but as HTTP 500 INTERNAL** wrapping
+    "INVALID_ARGUMENT: Consent flow failed". The app must recognise it from the words ("Consent flow failed"),
+    not the status code, and say "The sentence didn't match. Read it exactly as shown."
+  - Not tested: two clips from different people (needs a second person).
 - **Consent sentences.** Copy all 30 locales' statements verbatim from Google's page into
   `catalog.CONSENT_STATEMENTS`, keyed by locale, with the language picker defaulting to the account's language.
 - **Recording.** Reuse `audio/recorder.js` (the memo recorder: clock, levels, pause). If 5.0 shows WAV is
@@ -269,10 +277,10 @@ The House / Yours / Studio shelves from the pitch, replacing today's plain voice
 - **The live co-host model gains custom voices later.** Then `cast_cohost` stops swapping in the fallback;
   nothing else changes.
 
-## Decisions still needed
+## Decisions made during the build (2026-11-16)
 
-1. **"You as a host"**: are AI-written lines in your own voice OK in public pods, with the label and the rule
-   above? Or should your voice as a host be limited to private and connections pods?
-2. **Consent languages**: all 30 locales Google supports, or English first?
-3. **A separate Gemini key for local work** (before Milestone 3).
-4. **The sample**: a fixed passage to read, or free talk with a prompt (the pitch shows a prompt)?
+1. **"You as a host"** in public pods: allowed, with the label and the writers' rule above.
+2. **Consent languages**: all 30 locales Google supports.
+3. **Gemini key for local work**: the same as production's (one project, one pool of voices).
+4. **The sample**: a fixed passage to read, about 20 seconds.
+5. **House voices**: switched on for all 18 after the blind check (HOUSE_VOICES defaults on).

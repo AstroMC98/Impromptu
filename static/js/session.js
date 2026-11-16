@@ -77,7 +77,8 @@ export const session = {
   voiceFact(voice) {
     if (!voice || voice === "auto") return "";
     const c = this.custom(voice);
-    if (c) return c.kind === "own" ? "Your own voice" : `${c.label}, a designed voice`;
+    // a house voice is the persona's own, so its name would only repeat theirs
+    if (c) return c.kind === "own" ? "Your own voice" : c.kind === "house" ? "Designed voice" : `${c.label}, a designed voice`;
     return String(voice).startsWith("voice_") ? "A custom voice" : `${voice} voice`;
   },
 

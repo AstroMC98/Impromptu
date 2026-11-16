@@ -693,7 +693,8 @@ async def options(request: Request) -> dict:
     user = await current_user(request)
     return {
         "voices": [{"name": k, "character": c, "gender": g} for k, (c, g) in VOICE_INFO.items()],
-        "custom_voices": settings.custom_voices,      # House and Yours in the voice picker (voices.py)
+        "custom_voices": settings.custom_voices,      # Yours in the voice picker, and designing voices (voices.py)
+        "house_voices": settings.house_voices,        # the House shelf: the house personas' designed voices
         "genders": list(GENDERS),
         "presets": STYLE_PRESETS,
         "templates": [{**t, "hosts": house_mod.cast(t["hosts"])} for t in TEMPLATES],   # designed voices (house.py)

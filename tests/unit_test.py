@@ -1501,7 +1501,9 @@ def _():
         req = ShowRequest(source="x", **fields)
         assert (req.style, req.style_label, req.accent, req.vibe) == (t["style"], t["label"], t["accent"], None)
         assert [h.name for h in req.hosts] == [h["name"] for h in t["hosts"]]
-        assert all(VOICE_GENDER[h.voice] == h.gender for h in req.hosts)
+        # a studio voice of the host's gender, or (house voices on) its designed voice with that studio voice standing in
+        assert all(VOICE_GENDER[h.voice] == h.gender if h.voice in VOICE_GENDER else
+                   (h.voice.startswith("voice_") and VOICE_GENDER[h.fallback] == h.gender) for h in req.hosts)
     fields["hosts"][0]["name"] = "changed"
     assert TEMPLATES[-1]["hosts"][0]["name"] != "changed" and template_request("nope") is None
 
