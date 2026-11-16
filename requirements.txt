@@ -1,6 +1,8 @@
 fastapi>=0.115
 uvicorn[standard]>=0.30
-google-genai>=2.25.0
+# Pinned: 3.x sends Interactions calls to /v1, where gemini-3.8-flash-tts doesn't exist ("Model not
+# found"), and a production build picked it up on 2026-11-16. Move only after testing a pod's speech.
+google-genai==2.30.1
 pydantic-settings>=2.3
 python-multipart>=0.0.9
 httpx>=0.27
