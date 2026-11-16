@@ -1,0 +1,146 @@
+[
+  {
+    "id": "voice_00hjsc702gk3",
+    "persona": "chef",
+    "name": "Chef Tomas Ruiz",
+    "gender": "male",
+    "fallback": "Achird",
+    "description": "A man in his forties, a chef: warm, generous and animated, a friendly mid-range voice full of appetite, with a General American accent."
+  },
+  {
+    "id": "voice_j41cuhw1lat8",
+    "persona": "coach",
+    "name": "Coach Marcus Reed",
+    "gender": "male",
+    "fallback": "Orus",
+    "description": "A man in his late thirties, a former college athlete turned coach: a firm, resonant baritone with energy and grit, with a General American accent."
+  },
+  {
+    "id": "voice_l1dwwlwz4eou",
+    "persona": "comedian",
+    "name": "Zoe Park",
+    "gender": "female",
+    "fallback": "Zephyr",
+    "description": "A woman in her early thirties, a stand-up comic from Los Angeles: quick, bright and sardonic, with a General American accent."
+  },
+  {
+    "id": "voice_ogkp901gnok5",
+    "persona": "detective",
+    "name": "Lena Voss",
+    "gender": "female",
+    "fallback": "Gacrux",
+    "description": "A woman in her late fifties, a retired investigator: low, measured and observant, a slightly husky voice, with a General American accent."
+  },
+  {
+    "id": "voice_7kzmmqj7azhf",
+    "persona": "dre",
+    "name": "Dre",
+    "gender": "male",
+    "fallback": "Fenrir",
+    "description": "A man in his late twenties: laid-back, funny and warm, a relaxed mid-range voice with an easy laugh, with a General American accent."
+  },
+  {
+    "id": "voice_9s36o89ajtne",
+    "persona": "historian",
+    "name": "Professor Arthur Hale",
+    "gender": "male",
+    "fallback": "Charon",
+    "description": "A man in his early sixties, a history professor: a warm, unhurried baritone with a dry wit, with a General American accent."
+  },
+  {
+    "id": "voice_kceu9bpvl1ie",
+    "persona": "hype-bestie",
+    "name": "Kayla Brooks",
+    "gender": "female",
+    "fallback": "Leda",
+    "description": "A woman in her mid twenties: bright, bubbly and expressive, a lively higher voice that's quick to laugh, with a General American accent."
+  },
+  {
+    "id": "voice_gkntk3q9l9c6",
+    "persona": "ivy",
+    "name": "Ivy",
+    "gender": "female",
+    "fallback": "Autonoe",
+    "description": "A woman in her late twenties: curious, quick and warm, a bright, clear voice, with a General American accent."
+  },
+  {
+    "id": "voice_efh91xdnc59e",
+    "persona": "jordan",
+    "name": "Jordan",
+    "gender": "male",
+    "fallback": "Algieba",
+    "description": "A man in his mid thirties: dry, easygoing and smooth, a relaxed baritone, with a General American accent."
+  },
+  {
+    "id": "voice_apndaywgf0fy",
+    "persona": "mia",
+    "name": "Mia",
+    "gender": "female",
+    "fallback": "Aoede",
+    "description": "A woman in her early thirties: playful, breezy and quick, a light voice that loves a dramatic retelling, with a General American accent."
+  },
+  {
+    "id": "voice_y0jt6hopvbiw",
+    "persona": "money",
+    "name": "Rosa Delgado",
+    "gender": "female",
+    "fallback": "Kore",
+    "description": "A woman in her forties, a money coach: friendly, clear and reassuring, an even mid-range voice, with a General American accent."
+  },
+  {
+    "id": "voice_mdfbjkr7fk0d",
+    "persona": "neuroscientist",
+    "name": "Dr. Maya Chen",
+    "gender": "female",
+    "fallback": "Erinome",
+    "description": "A woman in her early forties, a neuroscientist: calm, clear and precise, a warm mid-range voice, unhurried, with a General American accent."
+  },
+  {
+    "id": "voice_r6hk2ol4m3cg",
+    "persona": "pastor",
+    "name": "Pastor James Whitfield",
+    "gender": "male",
+    "fallback": "Sadaltager",
+    "description": "A man in his fifties, a pastor and teacher: gentle, warm and resonant, an easy baritone made for stories, with a General American accent."
+  },
+  {
+    "id": "voice_wjzbxc0ug0xb",
+    "persona": "ravi",
+    "name": "Dr. Ravi Menon",
+    "gender": "male",
+    "fallback": "Rasalgethi",
+    "description": "A man in his mid forties, a scientist: patient, precise and kind, a calm mid-range voice, with a General American accent."
+  },
+  {
+    "id": "voice_l8n8ehl3cxl2",
+    "persona": "speaker",
+    "name": "Grace Okafor",
+    "gender": "female",
+    "fallback": "Sulafat",
+    "description": "A woman in her late forties, a motivational speaker: warm, rich and grounded, a full voice that can build with conviction, with a General American accent."
+  },
+  {
+    "id": "voice_j9pbr3ukz3od",
+    "persona": "storyteller",
+    "name": "Grandpa Walt",
+    "gender": "male",
+    "fallback": "Algenib",
+    "description": "A man in his late seventies, a storyteller: deep, gravelly and slow, a kind voice that takes its time, with a General American accent."
+  },
+  {
+    "id": "voice_77v4tlrl18dv",
+    "persona": "tech-explainer",
+    "name": "Sam Rivera",
+    "gender": "male",
+    "fallback": "Puck",
+    "description": "A man in his early thirties, a tech explainer: upbeat, quick and friendly, a bright tenor that sounds like he's smiling, with a General American accent."
+  },
+  {
+    "id": "voice_6zv779trkn7h",
+    "persona": "voice-of-reason",
+    "name": "Nia Okoro",
+    "gender": "female",
+    "fallback": "Laomedeia",
+    "description": "A woman in her early thirties: grounded and sharp, a smooth, confident mid-range voice with dry warmth, with a General American accent."
+  }
+]

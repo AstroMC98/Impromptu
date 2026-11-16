@@ -54,6 +54,7 @@ class Settings(BaseSettings):
     # voice_slots saved voices, shared by every user AND every environment on the same
     # key: voice_env tags the ones this server made, so its tidy-up never touches another's.
     custom_voices: bool = False           # House and Yours shelves in the voice picker; designing voices
+    house_voices: bool = False            # house personas speak with their designed voices (house.py)
     voice_env: str = "dev"                # "prod" on Cloud Run (deploy.sh)
     voice_slots: int = 200
     voice_reserve: int = 12               # kept free for house voices and retries; users can't take these

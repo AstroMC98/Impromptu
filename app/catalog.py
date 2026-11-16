@@ -257,13 +257,15 @@ TEMPLATES_BY_ID = {t["id"]: t for t in TEMPLATES}
 
 def template_request(template_id: str) -> dict | None:
     """The ShowRequest fields picking a template fills in, as the Create screen does
-    (static/js/views/create.js, applyTemplate), for pods the server sets up itself."""
+    (static/js/views/create.js, applyTemplate), for pods the server sets up itself.
+    House personas get their designed voices when HOUSE_VOICES is on (house.py)."""
+    from . import house           # here, not at the top: house reads settings, the catalog doesn't need them
     t = TEMPLATES_BY_ID.get(template_id)
     if t is None:
         return None
     return {
         "style": t["style"], "style_label": t["label"], "accent": t["accent"], "vibe": None,
-        "hosts": [{k: h[k] for k in ("name", "voice", "gender", "persona")} for h in t["hosts"]],
+        "hosts": house.cast([{k: h[k] for k in ("name", "voice", "gender", "persona")} for h in t["hosts"]]),
     }
 
 

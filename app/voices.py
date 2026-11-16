@@ -24,6 +24,7 @@ import logging
 import time
 from typing import TYPE_CHECKING, Iterable
 
+from . import house as house_voices
 from .catalog import VOICE_GENDER, VOICES, is_custom_voice, pick_voice
 from .config import Settings
 from .models import HostRequest
@@ -52,6 +53,9 @@ async def find(store, uid: str | None, voice_id: str) -> dict | None:
     """The record of a voice `uid` may use: their own, or a house voice."""
     if not is_custom_voice(voice_id):
         return None
+    designed = house_voices.by_id(voice_id)           # the house personas' (house.py), when switched on
+    if designed:
+        return house_voices.record(designed)
     for owner in ([uid] if uid else []) + [HOUSE]:
         for item in await store.list_items(owner, KIND):
             if item.get("id") == voice_id:
@@ -64,7 +68,7 @@ async def mine(store, uid: str) -> list[dict]:
 
 
 async def house(store) -> list[dict]:
-    return await store.list_items(HOUSE, KIND)
+    return house_voices.records() + await store.list_items(HOUSE, KIND)
 
 
 async def check_hosts(store, uid: str | None, hosts: Iterable[HostRequest]) -> None:
@@ -273,6 +277,8 @@ async def preview(store, uid: str | None, voice_id: str) -> bytes | None:
     rec = await find(store, uid, voice_id)
     if rec is None:
         return None
+    if rec.get("env") == "house":
+        return house_voices.sample(voice_id)
     return await store.get_user_file(rec.get("owner_uid") or HOUSE, f"{voice_id}.wav")
 
 

@@ -131,6 +131,7 @@ from .accounts import Accounts, User, published
 from .auth import COOKIE, SESSION_MAX_AGE, Auth, AuthError, client_ip, same_origin
 from . import stats as stats_mod
 from . import briefing
+from . import house as house_mod
 from . import voices as voices_mod
 from . import wake as wake_mod
 from . import watch as watch_mod
@@ -695,8 +696,8 @@ async def options(request: Request) -> dict:
         "custom_voices": settings.custom_voices,      # House and Yours in the voice picker (voices.py)
         "genders": list(GENDERS),
         "presets": STYLE_PRESETS,
-        "templates": TEMPLATES,
-        "persona_presets": PERSONA_PRESETS,
+        "templates": [{**t, "hosts": house_mod.cast(t["hosts"])} for t in TEMPLATES],   # designed voices (house.py)
+        "persona_presets": house_mod.cast(PERSONA_PRESETS),
         "cohost_modes": [{k: m[k] for k in ("id", "label", "blurb", "accent")} for m in COHOST_MODES],
         "memory": settings.memory_on,
         "intro_openings": [{k: o[k] for k in ("id", "label", "blurb", "accent", "sample")} for o in INTRO_OPENINGS],
@@ -1284,7 +1285,8 @@ async def voice_sample(voice_id: str, request: Request) -> Response:
     data = await voices_mod.preview(store, user.uid, voice_id)
     if not data:
         raise HTTPException(status_code=404, detail="No preview for that voice.")
-    return Response(data, media_type="audio/wav", headers={"Cache-Control": "private, max-age=86400"})
+    kind = "audio/wav" if data[:4] == b"RIFF" else "audio/mpeg"          # house previews are MP3s
+    return Response(data, media_type=kind, headers={"Cache-Control": "private, max-age=86400"})
 
 
 @app.delete("/api/voices/{voice_id}")

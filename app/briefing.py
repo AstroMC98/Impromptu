@@ -29,6 +29,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from pydantic import BaseModel, Field, field_validator, model_validator
 
+from . import house
 from .catalog import MUSIC_MOOD_FOR, PERSONA_PRESETS_BY_ID, VOICE_GENDER, VOICES
 from .models import HostRequest, OutlineBeat, ShowRequest
 
@@ -303,7 +304,7 @@ def request_for(template: dict, minutes: int, source: str, updates: int) -> Show
     return ShowRequest(
         source=source, style=template["style"], vibe=template.get("vibe"),
         style_label=(template.get("style_label") or template["name"])[:40], accent=template.get("accent"),
-        hosts=[HostRequest(**h) for h in template["hosts"]], minutes=minutes,
+        hosts=[HostRequest(**h) for h in house.cast(template["hosts"])], minutes=minutes,
         language=template.get("language") or "English", source_names=names,
         outline=outline(template, minutes, updates),
     )

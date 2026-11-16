@@ -2687,6 +2687,39 @@ async def _():
     assert all(VOICE_MAKES.take("rl-ann") for _ in range(6)) and not VOICE_MAKES.take("rl-ann") and VOICE_MAKES.take("rl-bob")
 
 
+@check("house voices: off changes nothing; on, every house persona is cast with its designed voice, and anyone may use it")
+async def _():
+    from app import config, house, voices
+    from app.briefing import TEMPLATES as BRIEFINGS, request_for
+    from app.catalog import PERSONA_PRESETS, template_request
+    made = house.entries()
+    assert len(made) == len(house.DESIGNS) == len(PERSONA_PRESETS)          # every house persona has one
+    assert all((house.SAMPLES / f"{e['id']}.mp3").exists() for e in made)
+    assert all(VOICE_GENDER[e["fallback"]] == e["gender"] and "General American" in e["description"] for e in made)
+    was = config.settings.house_voices
+    try:
+        config.settings.house_voices = False
+        assert template_request("talk-show")["hosts"][0]["voice"] == "Zephyr" and house.records() == []
+        assert await voices.find(LocalStore(tempfile.mkdtemp()), "ann", made[0]["id"]) is None
+        config.settings.house_voices = True
+        zoe = next(e for e in made if e["name"] == "Zoe Park")
+        hosts = template_request("talk-show")["hosts"]
+        assert (hosts[0]["voice"], hosts[0]["fallback"]) == (zoe["id"], "Zephyr")
+        assert all(h["voice"].startswith("voice_") for h in house.cast(PERSONA_PRESETS))
+        assert house.cast([{"name": "Someone Else", "voice": "Kore"}]) == [{"name": "Someone Else", "voice": "Kore"}]
+        brief = request_for(BRIEFINGS[0], 5, "src", 1)
+        assert all(h.voice.startswith("voice_") and h.fallback in VOICES for h in brief.hosts)
+        s = LocalStore(tempfile.mkdtemp(prefix="house-"))
+        req = [HostRequest(name="Zoe Park", voice=zoe["id"])]
+        await voices.check_hosts(s, "anyone", req)                         # open to everyone
+        assert (req[0].gender, req[0].fallback) == ("female", "Zephyr")
+        clip = await voices.preview(s, "anyone", zoe["id"])
+        assert clip and clip[:4] != b"RIFF" and len(clip) > 4_000            # the MP3 sample
+        assert {v["id"] for v in await voices.house(s)} == {e["id"] for e in made}
+    finally:
+        config.settings.house_voices = was
+
+
 @check("custom voices: the planner keeps a host's custom voice, and a co-host call uses its stock stand-in")
 def _():
     from app.cohost import cast_cohost
