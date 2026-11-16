@@ -2617,6 +2617,55 @@ async def _():
     assert calls == [(["B"], ["Puck"])]                                    # known gone: straight to the stand-in
 
 
+@check("custom voices: a new voice waits for Keep, an adjustment takes over from its voice, and nobody piles them up")
+async def _():
+    from app import voices
+    from app.config import Settings
+    s = LocalStore(tempfile.mkdtemp(prefix="voices-"))
+    g, cfg = _VoiceGoogle(), Settings(voices_per_user=1, voice_slots=50, voice_reserve=0)
+    desc, code = voices.with_accent("A woman in her seventies, slow and kind", "filipino")
+    assert code == "en-PH" and desc.endswith("with a Filipino English accent.")
+    assert voices.with_accent("A man with a soft Scottish accent.", "british")[0] == "A man with a soft Scottish accent."
+    new, _ = await voices.design(s, g, cfg, uid="ann", label="Lola", description=desc, gender="female", language_code=code, kept=False)
+    assert new["kept"] is False
+    try:                                                   # waiting voices count against the allowance
+        await voices.design(s, g, cfg, uid="ann", label="x", description="A man, warm and slow.", gender="male", kept=False)
+        raise AssertionError("a second voice past the allowance of 1")
+    except voices.VoiceError:
+        pass
+    kept = await voices.keep(s, g, "ann", new["id"])
+    assert kept["kept"] is True
+    await s.put_item("ann", "personas", {"id": "p1", "name": "Lola", "persona": "x", "voice": new["id"]})
+    # adjusting at the limit is fine: it replaces once kept; asking twice leaves one waiting
+    first, _ = await voices.adjust(s, g, cfg, uid="ann", voice_id=new["id"], instruction="Older")
+    second, _ = await voices.adjust(s, g, cfg, uid="ann", voice_id=new["id"], instruction="Older and calmer")
+    ids = {v["id"] for v in await s.list_items("ann", voices.KIND)}
+    assert first["id"] not in ids and {new["id"], second["id"]} == ids and second["replaces"] == new["id"]
+    assert all(v["id"] != first["id"] for v in g.kept)
+    await voices.keep(s, g, "ann", second["id"])           # takes over: persona moves, the old voice goes
+    assert [v["id"] for v in await s.list_items("ann", voices.KIND)] == [second["id"]]
+    assert (await s.list_items("ann", "personas"))[0]["voice"] == second["id"] and all(v["id"] != new["id"] for v in g.kept)
+    for bad in ({"voice_id": "voice_nope0001"}, {"voice_id": second["id"], "instruction": "x"}):
+        try:
+            await voices.adjust(s, g, cfg, uid="ann", **{"instruction": "Older", **bad})
+            raise AssertionError(f"adjusted {bad}")
+        except voices.VoiceError:
+            pass
+    try:
+        await voices.keep(s, g, "bob", second["id"])
+        raise AssertionError("bob kept ann's voice")
+    except voices.VoiceError as e:
+        assert e.status == 404
+    # a voice left waiting is cleared by the tidy-up after a day; a kept one stays
+    await s.create_user({"uid": "ann", "email": "ann@x.test", "name": "Ann", "credits": 0, "created_at": 1})
+    cfg2 = Settings(voices_per_user=3, voice_slots=50, voice_reserve=0)
+    waiting, _ = await voices.design(s, g, cfg2, uid="ann", label="w", description="A man, warm and slow.", gender="male", kept=False)
+    await s.put_item("ann", voices.KIND, {**waiting, "created_at": time.time() - 2 * 86_400})
+    did = await voices.tidy(s, g, cfg2)
+    assert waiting["id"] in did["deleted"] and second["id"] not in did["deleted"]
+    assert [v["id"] for v in await s.list_items("ann", voices.KIND)] == [second["id"]]
+
+
 @check("custom voices: the planner keeps a host's custom voice, and a co-host call uses its stock stand-in")
 def _():
     from app.cohost import cast_cohost

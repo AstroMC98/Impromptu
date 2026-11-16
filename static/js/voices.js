@@ -45,7 +45,8 @@ export function mountVoiceShelf(el, { value = "auto", gender = "", where = "pod"
   const fits = (v) => !cur.gender || v.gender === cur.gender;
   const lists = () => ({
     house: session.customVoices.house.filter(fits),
-    yours: session.customVoices.mine.filter((v) => fits(v) && !(where === "cohost" && v.kind === "own")),
+    yours: session.customVoices.mine.filter((v) => fits(v) && !(where === "cohost" && v.kind === "own")
+      && (v.kept !== false || v.id === cur.value)),
   });
   // open on the shelf the picked voice is on; otherwise House if there is one, else Studio
   const shelfOf = (voice) => {

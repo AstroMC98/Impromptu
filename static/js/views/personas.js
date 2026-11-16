@@ -217,6 +217,7 @@ async function editor(root, { id, from }) {
           <input type="hidden" id="p-voice" value="${state.voice}">
           <p class="muted small">Tap a voice to pick it and hear it.</p>
           <div class="chips" role="radiogroup" aria-label="Gender" data-genders></div>
+          ${session.options.custom_voices ? html`<div class="voice-studio" data-studio aria-live="polite"></div>` : ""}
           <div class="voice-shelf" data-voices></div>
         </section>
 
@@ -287,6 +288,7 @@ async function editor(root, { id, from }) {
       renderVoices();
       renderStage();
       voice.toggle(v);
+      if (["idle", "describe"].includes(studio.step)) { studio.step = "idle"; studio.instruction = ""; renderStudio(); }
     },
   });
   const renderVoices = () => {
@@ -325,6 +327,220 @@ async function editor(root, { id, from }) {
       renderStage();
     }
   });
+
+  // ---- describe, keep, adjust (milestone 4; app/voices.py) -------------------------------------
+  // The voice being decided on is already the persona's voice (#p-voice), so the stage shows it
+  // and its play button plays it. Keep makes it stay; Try again / Undo deletes it and puts the
+  // one before back.
+  const ACCENT_LABEL = { american: "American", british: "British", filipino: "Filipino English", australian: "Australian", indian: "Indian English" };
+  const QUICK = ["Older", "Younger", "Calmer", "More energy", "Slower", "Deeper"];
+  const studio = { step: "idle", text: "", gender: "", accent: "american", instruction: "", before: "", made: "", side: "after", error: "", t0: 0 };
+  let ticker = 0;
+  const mineDesigned = (v) => session.custom(v)?.kind === "designed" && session.custom(v)?.kept !== false;
+  const setVoice = (v) => {
+    state.voice = v;
+    state.gender = session.voiceGender(v) || state.gender;
+    renderVoices();
+    renderStage();
+  };
+  const renderStudio = () => {
+    const box = $("[data-studio]");
+    if (!box) return;
+    const a = session.customVoices.allowance;
+    const left = a ? Math.max(0, a.limit - a.designed) : 3;
+    const err = studio.error ? html`<p class="error" role="alert">${studio.error}</p>` : "";
+    let body;
+    if (studio.step === "describe") {
+      body = html`<div class="studio-card">
+        <label class="field-label" for="vs-text">Describe ${state.gender === "male" ? "his" : state.gender === "female" ? "her" : "their"} voice</label>
+        <textarea id="vs-text" class="field area short" maxlength="600" placeholder="A woman in her seventies, a retired teacher: slow, kind and a little hoarse.">${studio.text}</textarea>
+        <p class="faint small">Age, how the voice sounds, the accent. Mood comes from each line on air.</p>
+        <p class="field-label">Voice</p>
+        <div class="chips" role="radiogroup" aria-label="Female or male">${["female", "male"].map((g) => html`
+          <button class="chip" type="button" role="radio" data-vs-gender="${g}" aria-pressed="${studio.gender === g ? "true" : "false"}" aria-checked="${studio.gender === g ? "true" : "false"}">${g === "female" ? "Female" : "Male"}</button>`)}</div>
+        <p class="field-label">Accent</p>
+        <div class="chips" role="radiogroup" aria-label="Accent">${Object.entries(ACCENT_LABEL).map(([k, l]) => html`
+          <button class="chip" type="button" role="radio" data-vs-accent="${k}" aria-pressed="${studio.accent === k ? "true" : "false"}" aria-checked="${studio.accent === k ? "true" : "false"}">${l}</button>`)}</div>
+        ${err}
+        <div class="studio-acts"><button class="btn white" type="button" data-vs-make>Make the voice</button>
+          <button class="btn link" type="button" data-vs-cancel>Cancel</button></div>
+        <p class="faint small">${left} of ${a?.limit ?? 3} designed voices left.</p></div>`;
+    } else if (studio.step === "making" || studio.step === "adjusting") {
+      body = html`<div class="studio-card"><strong>${studio.step === "making" ? "Making the voice…" : `Adjusting: ${studio.instruction}…`}</strong>
+        <div class="studio-bar"><i style="width:${Math.min(96, (Date.now() - studio.t0) / 180)}%"></i></div>
+        <p class="faint small">${Math.round((Date.now() - studio.t0) / 1000)} s · usually about 15 seconds</p></div>`;
+    } else if (studio.step === "preview") {
+      body = html`<div class="studio-card"><strong>Here it is.</strong>
+        <p class="muted small">Play it on the stage${wide() ? " beside" : " above"}. Keep it, or try a different description.</p>
+        ${err}
+        <div class="studio-acts"><button class="btn white" type="button" data-vs-keep>Keep</button>
+          <button class="btn quiet" type="button" data-vs-again>Try again</button></div></div>`;
+    } else if (studio.step === "compare") {
+      body = html`<div class="studio-card"><strong>Adjusted: ${studio.instruction}</strong>
+        <div class="seg-tabs studio-compare" role="tablist" aria-label="Compare">
+          <button type="button" role="tab" class="seg-tab" data-vs-side="before" aria-selected="${studio.side === "before" ? "true" : "false"}">Before</button>
+          <button type="button" role="tab" class="seg-tab" data-vs-side="after" aria-selected="${studio.side === "after" ? "true" : "false"}">After</button></div>
+        <p class="faint small">Switch and play it on the stage. Keeping the new one replaces the old, so it doesn't use another of your voices.</p>
+        ${err}
+        <div class="studio-acts"><button class="btn white" type="button" data-vs-keepadj>Keep the new one</button>
+          <button class="btn quiet" type="button" data-vs-undo>Undo</button></div></div>`;
+    } else if (mineDesigned(state.voice)) {
+      body = html`<div class="studio-card"><strong>Adjust this voice</strong>
+        <div class="chips">${QUICK.map((q) => html`<button class="chip" type="button" data-vs-quick="${q}" aria-pressed="${studio.instruction === q ? "true" : "false"}">${q}</button>`)}</div>
+        <label class="sr-only" for="vs-adj">Your own adjustment</label>
+        <input id="vs-adj" class="field" maxlength="300" placeholder="Or say it: a bit more Cebuano, less hoarse" value="${QUICK.includes(studio.instruction) ? "" : studio.instruction}">
+        ${err}
+        <div class="studio-acts"><button class="btn white" type="button" data-vs-adjust ${studio.instruction.trim().length >= 3 ? "" : "disabled"}>Adjust</button>
+          <button class="btn link danger-text" type="button" data-vs-delete>Delete this voice</button></div>
+        <button class="btn link" type="button" data-vs-open>Describe a new voice instead</button></div>`;
+    } else {
+      body = html`<button class="btn quiet studio-open" type="button" data-vs-open>Describe a voice${left ? "" : " (none left)"}</button>`;
+    }
+    setHtml(box, body);
+  };
+  const busy = (step) => {
+    studio.step = step;
+    studio.error = "";
+    studio.t0 = Date.now();
+    clearInterval(ticker);
+    ticker = setInterval(() => { if (dead || !["making", "adjusting"].includes(studio.step)) clearInterval(ticker); else renderStudio(); }, 500);
+    renderStudio();
+  };
+  const fail = (step, err) => {
+    clearInterval(ticker);
+    studio.step = step;
+    studio.error = err.message || "That didn't work. Try again in a minute.";
+    renderStudio();
+  };
+  // Keeping a voice on a persona that's already saved saves it there at once.
+  const saveVoiceToPersona = async (v) => {
+    if (!id) return;
+    const keep = ["name", "gender", "persona", "likes", "specialties", "skills", "context"];
+    await api.update("personas", id, { ...Object.fromEntries(keep.map((k) => [k, start[k] || ""])), gender: session.voiceGender(v) || start.gender || "", voice: v });
+    start.voice = v;
+  };
+  el.addEventListener("input", (e) => {
+    if (e.target.id === "vs-text") studio.text = e.target.value;
+    if (e.target.id === "vs-adj") {
+      studio.instruction = e.target.value;
+      const b = el.querySelector("[data-vs-adjust]");
+      if (b) b.disabled = studio.instruction.trim().length < 3;
+    }
+  });
+  el.addEventListener("click", async (e) => {
+    const t = e.target;
+    const hit = (s) => t.closest(s);
+    if (hit("[data-vs-open]")) {
+      studio.step = "describe";
+      studio.error = "";
+      studio.gender = state.gender || "female";
+      renderStudio();
+      el.querySelector("#vs-text")?.focus();
+    } else if (hit("[data-vs-cancel]")) {
+      studio.step = "idle";
+      renderStudio();
+    } else if (hit("[data-vs-gender]")) {
+      studio.gender = hit("[data-vs-gender]").dataset.vsGender;
+      renderStudio();
+    } else if (hit("[data-vs-accent]")) {
+      studio.accent = hit("[data-vs-accent]").dataset.vsAccent;
+      renderStudio();
+    } else if (hit("[data-vs-make]")) {
+      if (studio.text.trim().length < 8) return fail("describe", { message: "Describe the voice in a sentence: age, how it sounds, the accent." });
+      studio.before = state.voice;
+      busy("making");
+      try {
+        const v = await api.designVoice({ label: ($("#p-name").value.trim() || "My voice").slice(0, 40), description: studio.text, gender: studio.gender, accent: studio.accent });
+        await loadVoices({ force: true });
+        studio.made = v.id;
+        clearInterval(ticker);
+        studio.step = "preview";
+        setVoice(v.id);
+        renderStudio();
+        voice.toggle(v.id);                // hear it straight away
+      } catch (err) {
+        fail("describe", err);
+      }
+    } else if (hit("[data-vs-keep]")) {
+      try {
+        await api.keepVoice(studio.made);
+        await saveVoiceToPersona(studio.made);
+        await loadVoices({ force: true });
+        studio.step = "idle";
+        setVoice(studio.made);
+        renderStudio();
+        toast(id ? "Kept, and saved to this persona." : "Kept. It's in your voices; save the persona to use it here.");
+      } catch (err) {
+        fail("preview", err);
+      }
+    } else if (hit("[data-vs-again]")) {
+      voice.stop();
+      await api.deleteVoice(studio.made).catch(() => {});
+      await loadVoices({ force: true });
+      setVoice(studio.before || "auto");
+      studio.step = "describe";
+      renderStudio();
+    } else if (hit("[data-vs-quick]")) {
+      studio.instruction = hit("[data-vs-quick]").dataset.vsQuick;
+      renderStudio();
+    } else if (hit("[data-vs-adjust]")) {
+      studio.before = state.voice;
+      busy("adjusting");
+      try {
+        const v = await api.adjustVoice(studio.before, studio.instruction.trim());
+        await loadVoices({ force: true });
+        studio.made = v.id;
+        studio.side = "after";
+        clearInterval(ticker);
+        studio.step = "compare";
+        setVoice(v.id);
+        renderStudio();
+        voice.toggle(v.id);
+      } catch (err) {
+        fail("idle", err);
+      }
+    } else if (hit("[data-vs-side]")) {
+      studio.side = hit("[data-vs-side]").dataset.vsSide;
+      voice.stop();
+      setVoice(studio.side === "after" ? studio.made : studio.before);
+      renderStudio();
+      voice.toggle(state.voice);
+    } else if (hit("[data-vs-keepadj]")) {
+      try {
+        await api.keepVoice(studio.made);       // takes over from the old one, which is deleted
+        if (id) start.voice = studio.made;
+        await loadVoices({ force: true });
+        studio.step = "idle";
+        studio.instruction = "";
+        setVoice(studio.made);
+        renderStudio();
+        toast("Kept the new one.");
+      } catch (err) {
+        fail("compare", err);
+      }
+    } else if (hit("[data-vs-undo]")) {
+      voice.stop();
+      await api.deleteVoice(studio.made).catch(() => {});
+      await loadVoices({ force: true });
+      studio.step = "idle";
+      setVoice(studio.before);
+      renderStudio();
+    } else if (hit("[data-vs-delete]")) {
+      const v = session.custom(state.voice);
+      if (!v || !(await confirmSheet({ title: `Delete ${v.label}?`, message: "Personas that use it go back to Auto. Pods already made keep their audio.", confirm: "Delete", danger: true }))) return;
+      try {
+        voice.stop();
+        await api.deleteVoice(v.id);
+        if (id) start.voice = "auto";
+        await loadVoices({ force: true });
+        setVoice("auto");
+        renderStudio();
+      } catch (err) {
+        fail("idle", err);
+      }
+    }
+  });
+
   form.addEventListener("submit", async (e) => {
     e.preventDefault();
     $("[data-error]").textContent = "";
@@ -341,5 +557,6 @@ async function editor(root, { id, from }) {
 
   renderVoices();
   renderStage();
-  return { unmount() { dead = true; voice.dispose(); offHead(); } };
+  renderStudio();
+  return { unmount() { dead = true; clearInterval(ticker); voice.dispose(); offHead(); } };
 }

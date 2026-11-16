@@ -280,6 +280,18 @@ class MemoSetupIn(BaseModel):
     visibility: Literal["private", "connections", "public"] = "private"
 
 
+class VoiceDesignIn(BaseModel):
+    """Describe a voice (voices.design): what it's called, how it sounds, female or male, an accent."""
+    label: str = Field(default="", max_length=40)
+    description: str = Field(min_length=8, max_length=600)
+    gender: Literal["female", "male"]
+    accent: Literal["american", "british", "filipino", "australian", "indian"] = "american"
+
+
+class VoiceAdjustIn(BaseModel):
+    instruction: str = Field(min_length=3, max_length=300)
+
+
 # ---- What the planner returns -----------------------------------------------
 
 class Host(BaseModel):

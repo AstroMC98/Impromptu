@@ -1,6 +1,6 @@
 # Custom voices: designed house hosts, voices you design, and your own voice
 
-Status: Phase 1 (foundation) built 2026-11-16, uncommitted. Build plan for the rest below.
+Status: milestones 1, 2 and 4 built and committed on dusk (2026-11-16); 3, 5 and 6 to do.
 
 ## What we're building
 
@@ -137,9 +137,9 @@ until Marc says so. Sizes are working days.
 | Milestone | What | Size | Setting |
 |---|---|---|---|
 | 1 | Foundation | done | (always on) |
-| 2 | The voice picker, shared by every screen | 1.5 | `CUSTOM_VOICES` |
+| 2 | The voice picker, shared by every screen | done | `CUSTOM_VOICES` |
 | 3 | Designed house hosts | 1 | `HOUSE_VOICES` |
-| 4 | Describe and adjust voices on the Personas page | 2 | `CUSTOM_VOICES` |
+| 4 | Describe and adjust voices on the Personas page | done | `CUSTOM_VOICES` |
 | 5 | Your own voice: recording and consent | 2 | `VOICE_CLONING` |
 | 6 | Using your own voice: as a host, opening a memo, in your intro; the public label | 2 | `VOICE_CLONING` |
 

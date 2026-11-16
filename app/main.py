@@ -18,6 +18,8 @@ GET|POST /api/personas  PUT|DELETE /api/personas/{id}   your speaker personas (w
 GET|POST /api/styles    PUT|DELETE /api/styles/{id}     your styles
 GET|POST /api/rulebooks PUT|DELETE /api/rulebooks/{id}  your rulebooks: named sets of hard rules
 GET    /api/voices                       your custom voices and the house ones (voices.py)
+POST   /api/voices {label, description, gender, accent}   design a voice (waits for keep)
+POST   /api/voices/{id}/keep  POST /api/voices/{id}/adjust {instruction}
 GET    /api/voices/{id}/sample           a custom voice's preview (yours or a house voice)
 DELETE /api/voices/{id}                  delete one of your voices
 GET|POST /api/setups    PUT|DELETE /api/setups/{id}     your setups: a whole New pod screen kept under a name
@@ -146,7 +148,7 @@ from .limits import (
 from .llm import Gemini
 from .mixer import intro_sting
 from .models import (
-    NOTES_CHARS, AlbumIn, CallSetupIn, CohostNotes, ContextItem, HostRequest, MemoOptions, MemoSetupIn, NewCohost, NewShow, Organize,
+    NOTES_CHARS, AlbumIn, CallSetupIn, CohostNotes, ContextItem, HostRequest, MemoOptions, MemoSetupIn, VoiceAdjustIn, VoiceDesignIn, NewCohost, NewShow, Organize,
     PersonaIn, ProduceMemo,
     RulebookIn, SetupIn, ShareSettings, ShowIntroIn, ShowRequest, StyleIn,
 )
@@ -1214,7 +1216,7 @@ _saved_item_routes("memosetups", MemoSetupIn, "setup")
 
 def _voice_out(rec: dict) -> dict:
     keep = ("id", "kind", "label", "persona", "gender", "language_code", "fallback", "description", "base_voice",
-            "created_at", "missing")
+            "created_at", "missing", "kept", "replaces")
     return {k: rec.get(k) for k in keep}
 
 
@@ -1230,6 +1232,42 @@ async def list_voices(request: Request) -> dict:
         "allowance": {"designed": designed, "limit": settings.voices_per_user},
         "cloning": settings.voice_cloning,
     }
+
+
+def _require_custom_voices() -> None:
+    if not settings.custom_voices:
+        raise HTTPException(status_code=404, detail="Designing voices isn't switched on.")
+
+
+@app.post("/api/voices")
+async def design_voice(body: VoiceDesignIn, request: Request) -> dict:
+    """Make a voice from a description. It waits for /keep; Try again deletes it."""
+    _require_custom_voices()
+    _require_origin(request)
+    user = await require_user(request)
+    description, code = voices_mod.with_accent(body.description, body.accent)
+    rec, _ = await voices_mod.design(store, gemini(), settings, uid=user.uid, label=body.label or "My voice",
+                                     description=description, gender=body.gender, language_code=code, kept=False)
+    return _voice_out(rec)
+
+
+@app.post("/api/voices/{voice_id}/adjust")
+async def adjust_voice(voice_id: str, body: VoiceAdjustIn, request: Request) -> dict:
+    """A new voice from one of yours ("older, calmer"). It waits for /keep; Undo deletes it."""
+    _require_custom_voices()
+    _require_origin(request)
+    user = await require_user(request)
+    rec, _ = await voices_mod.adjust(store, gemini(), settings, uid=user.uid, voice_id=voice_id, instruction=body.instruction)
+    return _voice_out(rec)
+
+
+@app.post("/api/voices/{voice_id}/keep")
+async def keep_voice(voice_id: str, request: Request) -> dict:
+    """Keep a voice. An adjustment takes over from the one it came from, which is deleted."""
+    _require_custom_voices()
+    _require_origin(request)
+    user = await require_user(request)
+    return _voice_out(await voices_mod.keep(store, gemini(), user.uid, voice_id))
 
 
 @app.get("/api/voices/{voice_id}/sample")

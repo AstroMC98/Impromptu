@@ -48,6 +48,10 @@ export const api = {
   list: (kind) => call("GET", `/api/${kind}`),
   // custom voices (voices.js)
   voices: () => call("GET", "/api/voices"),
+  designVoice: (body) => call("POST", "/api/voices", { json: body }),
+  adjustVoice: (voiceId, instruction) => call("POST", `/api/voices/${id(voiceId)}/adjust`, { json: { instruction } }),
+  keepVoice: (voiceId) => call("POST", `/api/voices/${id(voiceId)}/keep`),
+  deleteVoice: (voiceId) => call("DELETE", `/api/voices/${id(voiceId)}`),
   create: (kind, item) => call("POST", `/api/${kind}`, { json: item }),
   update: (kind, itemId, item) => call("PUT", `/api/${kind}/${id(itemId)}`, { json: item }),
   remove: (kind, itemId) => call("DELETE", `/api/${kind}/${id(itemId)}`),
