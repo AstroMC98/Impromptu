@@ -130,7 +130,14 @@ export function openCastSheet({ title, host, personas = [], allowAuto = false, a
     renderStage();
   };
   body.addEventListener("input", (e) => { if (e.target.closest(".cast-more")) fromFields(); });
-  body.addEventListener("change", (e) => { if (e.target.closest(".cast-more")) { fromFields(); renderTiles(); } });
+  // A text field's "change" fires as it loses focus, often because you tapped the stage's play
+  // button; redrawing the stage then would swap the button out from under the tap. Typing has
+  // already redrawn it ("input" above), so only picks (gender, voice) redraw here.
+  body.addEventListener("change", (e) => {
+    if (!e.target.closest(".cast-more") || e.target.matches("textarea, input:not([type=hidden])")) return;
+    fromFields();
+    renderTiles();
+  });
   body.addEventListener("submit", async (e) => {
     e.preventDefault();
     const next = clean(readPersona(body, "cast"));
