@@ -20,6 +20,8 @@ GET|POST /api/rulebooks PUT|DELETE /api/rulebooks/{id}  your rulebooks: named se
 GET    /api/voices                       your custom voices and the house ones (voices.py)
 POST   /api/voices {label, description, gender, accent}   design a voice (waits for keep)
 POST   /api/voices/{id}/keep  POST /api/voices/{id}/adjust {instruction}
+POST   /api/voices/own  (multipart: sample, consent, locale, gender, agreed)   your own voice (VOICE_CLONING)
+GET    /api/voices/consent                the consent sentence in each language Google takes
 GET    /api/voices/{id}/sample           a custom voice's preview (yours or a house voice)
 DELETE /api/voices/{id}                  delete one of your voices
 GET|POST /api/setups    PUT|DELETE /api/setups/{id}     your setups: a whole New pod screen kept under a name
@@ -658,6 +660,7 @@ async def favicon() -> FileResponse:
 @app.get("/cohost")
 @app.get("/login")
 @app.get("/personas")
+@app.get("/you/voice")
 @app.get("/memory")
 @app.get("/notebook")
 @app.get("/styles")
@@ -695,6 +698,7 @@ async def options(request: Request) -> dict:
         "voices": [{"name": k, "character": c, "gender": g} for k, (c, g) in VOICE_INFO.items()],
         "custom_voices": settings.custom_voices,      # Yours in the voice picker, and designing voices (voices.py)
         "house_voices": settings.house_voices,        # the House shelf: the house personas' designed voices
+        "voice_cloning": settings.voice_cloning,      # your own voice (/you/voice)
         "genders": list(GENDERS),
         "presets": STYLE_PRESETS,
         "templates": [{**t, "hosts": house_mod.cast(t["hosts"])} for t in TEMPLATES],   # designed voices (house.py)
@@ -1278,6 +1282,33 @@ async def keep_voice(voice_id: str, request: Request) -> dict:
     _require_origin(request)
     user = await require_user(request)
     return _voice_out(await voices_mod.keep(store, gemini(), user.uid, voice_id))
+
+
+@app.get("/api/voices/consent")
+async def consent_sentences(request: Request) -> dict:
+    await require_user(request)
+    return {"sentences": voices_mod.CONSENT}
+
+
+@app.post("/api/voices/own")
+async def make_own_voice(request: Request, sample: UploadFile = File(...), consent: UploadFile = File(...),
+                         locale: str = Form(...), gender: str = Form(...), agreed: str = Form("")) -> dict:
+    """Your own voice: a read passage and the consent sentence, sent to Google once, kept by neither."""
+    if not settings.voice_cloning:
+        raise HTTPException(status_code=404, detail="Your own voice isn't switched on.")
+    _require_origin(request)
+    user = await require_user(request)
+    if agreed != "true":
+        raise HTTPException(status_code=422, detail="Tick the box to say this is your own voice and you're 18 or over.")
+    if locale not in voices_mod.CONSENT_BY_LOCALE:
+        raise HTTPException(status_code=422, detail="Pick the language you read the consent sentence in.")
+    _voice_make_allowed(user.uid)
+    cap = voices_mod.RECORDING_BYTES + 1
+    rec = await voices_mod.make_own(
+        store, gemini(), settings, uid=user.uid, name=user.name.split()[0] if user.name else "You", gender=gender,
+        sample=await sample.read(cap), sample_mime=(sample.content_type or "audio/webm").split(";")[0],
+        consent=await consent.read(cap), consent_mime=(consent.content_type or "audio/webm").split(";")[0])
+    return _voice_out(rec)
 
 
 @app.get("/api/voices/{voice_id}/sample")

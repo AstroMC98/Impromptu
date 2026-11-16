@@ -559,6 +559,7 @@ export async function youView(root) {
               ${tile("/personas", "user", "#1F7F6A", "Personas", "The voices you cast as hosts")}
               ${tile("/styles", "restyle", "#B5521C", "Styles", "Your own vibes for a pod")}
               ${tile("/rulebooks", "shield", "#3A4250", "Rulebooks", "Lines your hosts never cross")}
+              ${session.options.voice_cloning ? tile("/you/voice", "mic", "#B5521C", "Your voice", "Host your own pods in your own voice") : ""}
               ${session.options.memory ? tile("/memory", "heart", "#B8336A", "Memory", "What your co-hosts remember") : ""}
             </div>
           </section>

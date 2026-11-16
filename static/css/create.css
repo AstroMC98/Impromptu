@@ -212,6 +212,22 @@
   .studio-bar { height: 6px; border-radius: 6px; background: var(--surface); overflow: hidden; }
   .studio-bar i { display: block; height: 100%; background: var(--pri); border-radius: 6px; transition: width .5s linear; }
   .studio-compare { align-self: flex-start; min-width: min(100%, 260px); }
+
+  /* your own voice (/you/voice) */
+  .vv-steps { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; margin-bottom: 6px; }
+  .vv-steps span { display: flex; flex-direction: column; gap: 6px; font-size: 12.5px; font-weight: 700; color: var(--fg-3); }
+  .vv-steps span::before { content: ""; height: 4px; border-radius: 4px; background: var(--bg-2); }
+  .vv-steps span.on, .vv-steps span.done { color: var(--fg); }
+  .vv-steps span.on::before { background: var(--pri); }
+  .vv-steps span.done::before { background: var(--ok); }
+  .vv-steps b { display: none; }
+  .vv-say { margin: 0; padding: 18px; border-radius: 22px; background: var(--bg-2); font: 500 clamp(18px, 2.4vw, 21px)/1.45 var(--f-head); letter-spacing: -.015em; }
+  .vv-agree { font-weight: 700; }
+  .vv-ready { display: flex; align-items: center; gap: 8px; margin: 0; color: var(--ok); font-weight: 700; }
+  .your-voice .ptile[aria-disabled="true"] { cursor: default; opacity: .7; }
+  .your-voice-note { text-align: center; margin-top: 12px; }
+  .vv-delete { align-self: flex-start; margin-top: 8px; }
+  .btn.link.inline { height: auto; padding: 0; display: inline; }
   @media (prefers-reduced-motion: reduce) { .studio-bar i { transition: none; } }
   .sent-links { display: flex; flex-wrap: wrap; gap: 0 20px; margin-top: 6px; }
   .sent-links .btn.link { height: 38px; }

@@ -13,7 +13,8 @@ let loaded = 0;
 
 /** Fetch the custom voices you may use into session.customVoices (once a minute at most). */
 export async function loadVoices({ force = false } = {}) {
-  if (!(session.options?.custom_voices || session.options?.house_voices) || !session.signedIn) {
+  const o = session.options || {};
+  if (!(o.custom_voices || o.house_voices || o.voice_cloning) || !session.signedIn) {
     session.customVoices = { mine: [], house: [], allowance: null };
     return session.customVoices;
   }
@@ -65,8 +66,8 @@ export function mountVoiceShelf(el, { value = "auto", gender = "", where = "pod"
 
   const render = () => {
     const l = lists();
-    // House whenever there are house voices; Yours only with designing switched on (CUSTOM_VOICES)
-    const shelves = ["house", "yours", "studio"].filter((s) => (s === "house" ? l.house.length : s === "yours" ? custom : true));
+    // House whenever there are house voices; Yours with designing switched on (CUSTOM_VOICES), or for your own voice
+    const shelves = ["house", "yours", "studio"].filter((s) => (s === "house" ? l.house.length : s === "yours" ? custom || l.yours.length : true));
     if (!shelves.includes(shelf)) shelf = shelves[shelves.length - 1];
     const allowance = session.customVoices.allowance;
     let tiles;

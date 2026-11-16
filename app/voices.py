@@ -20,8 +20,13 @@ tidy-up only ever deletes voices its own environment made and never recorded.
 from __future__ import annotations
 
 import asyncio
+import base64
+import io
+import json
 import logging
 import time
+import wave
+from pathlib import Path
 from typing import TYPE_CHECKING, Iterable
 
 from . import house as house_voices
@@ -255,6 +260,81 @@ async def keep(store, gemini: Gemini, uid: str, voice_id: str) -> dict:
             await delete(store, gemini, uid, old)
         except VoiceError:
             pass                     # already gone
+    return rec
+
+
+# ---- your own voice (milestone 5) ---------------------------------------------------------
+# Google checks that both recordings are the same live person and that the consent sentence was
+# said, word for word, in the language picked. The sentences are Google's, copied verbatim
+# (app/consent_statements.json, from its voice replication page, 2026-11-16).
+CONSENT = json.loads(Path(__file__).with_name("consent_statements.json").read_text(encoding="utf-8"))
+CONSENT_BY_LOCALE = {c["locale"]: c for c in CONSENT}
+OWN_PREVIEW = "Hi, it's me. This is how I sound on Impromptu, in a voice made from my own."
+RECORDING_BYTES = 6 * 1024 * 1024
+
+
+def _own_refusal(exc: Exception) -> VoiceError:
+    """Google's refusal in words a person can act on. A wrong consent sentence comes back as
+    HTTP 500 wrapping "Consent flow failed" (measured 2026-11-16), so it's matched by its words."""
+    text = str(exc).lower()
+    if "consent" in text:
+        return VoiceError("The sentence didn't match what we heard. Read it exactly as shown, "
+                          "in the same room and on the same microphone as your first recording.")
+    if "synthetic" in text or "watermark" in text or "c2pa" in text:
+        return VoiceError("That doesn't sound like a live recording. Record it yourself, straight into the microphone.")
+    if "invalid_argument" in text or "verification" in text or "speaker" in text:
+        return VoiceError("Google couldn't confirm it's the same voice in both recordings. "
+                          "Record both again in a quiet room with the same microphone.")
+    return VoiceError("Couldn't make your voice just now. Try again in a minute.", status=502)
+
+
+def _wav(pcm: bytes, rate: int) -> bytes:
+    buf = io.BytesIO()
+    with wave.open(buf, "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(rate)
+        w.writeframes(pcm)
+    return buf.getvalue()
+
+
+async def make_own(store, gemini: Gemini, settings: Settings, *, uid: str, name: str, gender: str,
+                   sample: bytes, sample_mime: str, consent: bytes, consent_mime: str) -> dict:
+    """Your own voice from a read passage and the consent sentence. Both go to Google once and
+    neither is kept here; Google keeps the voice (store=True), which takes one project slot.
+    Its preview is the voice saying OWN_PREVIEW. One per person."""
+    if gender not in ("female", "male"):
+        raise VoiceError("Say whether your voice is closer to a female or a male voice: it picks the studio voice that stands in for yours on calls.")
+    for label, data in (("Your reading", sample), ("The consent sentence", consent)):
+        if not data or len(data) < 2_000:
+            raise VoiceError(f"{label} came through empty. Record it again.")
+        if len(data) > RECORDING_BYTES:
+            raise VoiceError(f"{label} is too long. Keep it under 30 seconds.")
+    async with _user_lock(uid):
+        await room_for(store, gemini, settings, uid, "own")
+        spec = {"type": "replicated", "display_name": _display_name(settings, f"{name}'s voice"),
+                "replicated": {"source_audio": {"mime_type": sample_mime, "data": base64.b64encode(sample).decode()},
+                               "consent_audio": {"mime_type": consent_mime, "data": base64.b64encode(consent).decode()}}}
+        try:
+            voice_id, _ = await gemini.create_voice(spec)
+        except Exception as exc:  # noqa: BLE001
+            log.warning("making %s's own voice failed: %s", uid, str(exc)[:300])
+            raise _own_refusal(exc) from exc
+        rec = {"id": voice_id, "kind": "own", "owner_uid": uid, "label": name.strip()[:40] or "You", "persona": "",
+               "gender": gender, "language_code": "", "fallback": pick_voice(gender), "description": "",
+               "base_voice": "", "env": settings.voice_env, "created_at": time.time(), "missing": False,
+               "kept": True, "replaces": ""}
+        await store.put_item(uid, KIND, rec)
+    # the preview: the new voice saying a line it was never given (no preview comes back for a replicated voice)
+    try:
+        from .models import Host, Line
+        host = Host(name="You", persona="", voice=voice_id, fallback=rec["fallback"], gender=gender)
+        pcm = b"".join([c async for c in gemini.stream_speech([Line(speaker="You", text=OWN_PREVIEW)], [host])])
+        if voice_id not in gemini.dead_voices and pcm:
+            await store.put_user_file(uid, f"{voice_id}.wav", _wav(pcm, settings.sample_rate), "audio/wav")
+    except Exception as exc:  # noqa: BLE001
+        log.warning("couldn't make the preview of %s: %s", voice_id, exc)
+    log.info("made %s's own voice %s", uid, voice_id)
     return rec
 
 

@@ -1,6 +1,6 @@
 # Custom voices: designed house hosts, voices you design, and your own voice
 
-Status: milestones 1, 2 and 4 built and committed on dusk (2026-11-16); 3, 5 and 6 to do.
+Status: milestones 1 to 5 built and committed on dusk (2026-11-16); 6 to do.
 
 ## What we're building
 
@@ -138,9 +138,9 @@ until Marc says so. Sizes are working days.
 |---|---|---|---|
 | 1 | Foundation | done | (always on) |
 | 2 | The voice picker, shared by every screen | done | `CUSTOM_VOICES` |
-| 3 | Designed house hosts | 1 | `HOUSE_VOICES` |
+| 3 | Designed house hosts | done (on) | `HOUSE_VOICES` |
 | 4 | Describe and adjust voices on the Personas page | done | `CUSTOM_VOICES` |
-| 5 | Your own voice: recording and consent | 2 | `VOICE_CLONING` |
+| 5 | Your own voice: recording and consent | done | `VOICE_CLONING` |
 | 6 | Using your own voice: as a host, opening a memo, in your intro; the public label | 2 | `VOICE_CLONING` |
 
 Total about 8.5 days. Milestones 3 and 4 can swap; 5 starts with a short check (5.0).

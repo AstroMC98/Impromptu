@@ -59,7 +59,7 @@ class Settings(BaseSettings):
     voice_slots: int = 200
     voice_reserve: int = 12               # kept free for house voices and retries; users can't take these
     voices_per_user: int = 3              # designed and adjusted voices each person can keep
-    voice_cloning: bool = False           # "your own voice" (Phase 4)
+    voice_cloning: bool = False           # "your own voice" (milestones 5-6): /you/voice, POST /api/voices/own
     voice_tidy: bool = True               # daily: delete this environment's voices nobody kept
     # How many times a finished draft may be thrown away to fit in new input.
     max_rewrites: int = 2

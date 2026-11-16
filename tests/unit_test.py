@@ -2722,6 +2722,67 @@ async def _():
         config.settings.house_voices = was
 
 
+@check("your own voice: both recordings go to Google once, one per person, and its refusals read as plain sentences")
+async def _():
+    from app import voices
+    from app.config import Settings
+
+    class OwnGoogle(_VoiceGoogle):
+        def __init__(self, refuse=""):
+            super().__init__()
+            self.refuse, self.specs, self.dead_voices = refuse, [], set()
+
+        async def create_voice(self, spec):
+            self.specs.append(spec)
+            if self.refuse:
+                raise RuntimeError(self.refuse)
+            return await super().create_voice(spec)
+
+        async def stream_speech(self, lines, hosts):
+            yield b"\x10\x00" * 2400
+    s = LocalStore(tempfile.mkdtemp(prefix="own-"))
+    cfg = Settings(voice_slots=50, voice_reserve=0)
+    clip = b"\x1a\x45\xdf\xa3" + b"\0" * 5000
+    g = OwnGoogle()
+    rec = await voices.make_own(s, g, cfg, uid="ann", name="Ann", gender="female", sample=clip, sample_mime="audio/webm",
+                                consent=clip, consent_mime="audio/webm")
+    spec = g.specs[0]
+    assert spec["type"] == "replicated" and spec["display_name"].startswith("dev:")
+    assert spec["replicated"]["source_audio"]["mime_type"] == "audio/webm" and spec["replicated"]["consent_audio"]["data"]
+    assert (rec["kind"], rec["owner_uid"], rec["kept"], VOICE_GENDER[rec["fallback"]]) == ("own", "ann", True, "female")
+    preview = await voices.preview(s, "ann", rec["id"])
+    assert preview[:4] == b"RIFF" and await voices.preview(s, "bob", rec["id"]) is None
+    try:
+        await voices.make_own(s, g, cfg, uid="ann", name="Ann", gender="female", sample=clip, sample_mime="audio/webm",
+                              consent=clip, consent_mime="audio/webm")
+        raise AssertionError("a second own voice")
+    except voices.VoiceError as e:
+        assert "already" in str(e) and len(g.specs) == 1            # refused before Google was asked
+    refusals = {
+        "Error code: 500 - {'error': {'code': 500, 'message': 'Error translating server response to JSON', 'status': 'INTERNAL', "
+        "'details': [{'detail': 'Original error: INVALID_ARGUMENT: Consent flow failed. Please follow instructions'}]}}": "sentence didn't match",
+        "INVALID_ARGUMENT: audio contains a SynthID watermark": "live recording",
+        "INVALID_ARGUMENT: speaker verification did not pass": "same voice in both",
+        "Connection reset": "Try again in a minute",
+    }
+    for i, (raw, says) in enumerate(refusals.items()):
+        try:
+            await voices.make_own(s, OwnGoogle(raw), cfg, uid=f"u{i}", name="U", gender="male", sample=clip,
+                                  sample_mime="audio/webm", consent=clip, consent_mime="audio/webm")
+            raise AssertionError(f"accepted {raw[:40]}")
+        except voices.VoiceError as e:
+            assert says in str(e), (raw[:40], str(e))
+            assert await s.list_items(f"u{i}", voices.KIND) == []     # nothing recorded on a refusal
+    for bad in ({"gender": ""}, {"sample": b""}, {"consent": b"x" * (voices.RECORDING_BYTES + 1)}):
+        try:
+            await voices.make_own(s, OwnGoogle(), cfg, **{"uid": "zed", "name": "Z", "gender": "male", "sample": clip,
+                                                        "sample_mime": "audio/webm", "consent": clip, "consent_mime": "audio/webm", **bad})
+            raise AssertionError(f"accepted {list(bad)}")
+        except voices.VoiceError:
+            pass
+    assert len(voices.CONSENT) == 30 and voices.CONSENT_BY_LOCALE["en-US"]["text"].startswith("I am the owner of this voice")
+
+
 @check("custom voices: the planner keeps a host's custom voice, and a co-host call uses its stock stand-in")
 def _():
     from app.cohost import cast_cohost
