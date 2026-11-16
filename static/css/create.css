@@ -199,6 +199,9 @@
   .sent-card .cstage-pair { margin-top: 0; flex: none; }
   .sent-card .pstage-name.dim { color: var(--on-dim); }
   .memo-page .memo-stage.sent-card { display: flex; }      /* on a phone too: the settings live on it now */
+  .voice-shelf { display: flex; flex-direction: column; gap: 10px; }
+  .voice-shelves { align-self: flex-start; min-width: min(100%, 320px); }
+  .voice-shelf-note a { color: var(--fg); font-weight: 700; }
   .sent-links { display: flex; flex-wrap: wrap; gap: 0 20px; margin-top: 6px; }
   .sent-links .btn.link { height: 38px; }
   .set-sheet, .set-panel { display: flex; flex-direction: column; gap: 14px; }

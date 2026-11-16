@@ -6,6 +6,7 @@ import { html, setHtml } from "./html.js";
 import { icon } from "./icons.js";
 import { session } from "./session.js";
 import { callerColor, initial } from "./theme.js";
+import { mountVoiceShelf } from "./voices.js";
 
 export const GENDER_LABEL = { "": "Let the show decide", female: "Female", male: "Male" };
 const TRAITS = [
@@ -15,13 +16,6 @@ const TRAITS = [
 ];
 const NOTES_CHARS = 20000;
 
-function voiceOptions(gender, selected) {
-  return html`
-    <option value="auto">Auto: ${gender ? `a ${gender} voice ` : ""}picked to fit the style</option>
-    ${session.voices(gender).map((v) => html`
-      <option value="${v.name}" ${v.name === selected ? "selected" : ""}>${v.name}, ${v.character.toLowerCase()}${gender ? "" : ` (${v.gender})`}</option>`)}`;
-}
-
 /** The fields of a persona (or a host). `prefix` keeps ids unique on a page. */
 export function personaFields(p = {}, { prefix = "p", required = true, notes = true } = {}) {
   const gender = p.gender || session.voiceGender(p.voice) || "";
@@ -30,13 +24,12 @@ export function personaFields(p = {}, { prefix = "p", required = true, notes = t
     <label class="field-label" for="${prefix}-name">Name</label>
     <input id="${prefix}-name" class="field" maxlength="40" ${required ? "required" : ""} value="${p.name || ""}"
       placeholder="${required ? "Dr. Maya Reyes" : "Leave blank to let the show pick"}">
-    <div class="field-pair">
-      <span class="col"><label class="field-label" for="${prefix}-gender">Gender</label>
-        <select id="${prefix}-gender" class="field">${["", "female", "male"].map((g) => html`
-          <option value="${g}" ${g === gender ? "selected" : ""}>${GENDER_LABEL[g]}</option>`)}</select></span>
-      <span class="col"><label class="field-label" for="${prefix}-voice">Voice</label>
-        <select id="${prefix}-voice" class="field">${voiceOptions(gender, p.voice)}</select></span>
-    </div>
+    <label class="field-label" for="${prefix}-gender">Gender</label>
+    <select id="${prefix}-gender" class="field">${["", "female", "male"].map((g) => html`
+      <option value="${g}" ${g === gender ? "selected" : ""}>${GENDER_LABEL[g]}</option>`)}</select>
+    <p class="field-label" id="${prefix}-voice-label">Voice</p>
+    <input type="hidden" id="${prefix}-voice" value="${p.voice || "auto"}">
+    <div class="voice-shelf" role="group" aria-labelledby="${prefix}-voice-label" data-voice-shelf="${prefix}"></div>
     <label class="field-label" for="${prefix}-persona">Personality</label>
     <textarea id="${prefix}-persona" class="field area short" maxlength="600" ${required ? "required" : ""}
       placeholder="${required ? "A marine biologist who gets giddy about octopuses, explains with sea analogies, and gently corrects myths."
@@ -81,25 +74,35 @@ export function fillPersona(form, p, prefix = "p") {
     if (el) el.value = p[key] || "";
   }
   form.querySelector(`#${prefix}-gender`).value = gender;
-  setHtml(form.querySelector(`#${prefix}-voice`), voiceOptions(gender, p.voice));
+  form.querySelector(`#${prefix}-voice`).value = p.voice || "auto";
+  form._voiceShelf?.set({ value: p.voice || "auto", gender });
   if (p.likes || p.specialties || p.skills || p.context) form.querySelector(".persona-more")?.setAttribute("open", "");
 }
 
-/** Keep the voice list to the chosen gender, and pull notes in from files and links. */
-export function bindPersonaForm(form, prefix = "p") {
+/** Keep the voices to the chosen gender, and pull notes in from files and links.
+ *  where: "pod" | "cohost" (the voice shelf's, see voices.js). */
+export function bindPersonaForm(form, prefix = "p", { where = "pod" } = {}) {
   const gender = form.querySelector(`#${prefix}-gender`);
   const voice = form.querySelector(`#${prefix}-voice`);
-  gender.addEventListener("change", () => {
-    const keep = session.voiceGender(voice.value) === gender.value ? voice.value : "auto";
-    setHtml(voice, voiceOptions(gender.value, keep));
-  });
-  voice.addEventListener("change", () => {
-    const g = session.voiceGender(voice.value);
-    if (g && gender.value !== g) {
-      gender.value = g;
-      setHtml(voice, voiceOptions(g, voice.value));
-    }
-  });
+  const holder = form.querySelector(`[data-voice-shelf="${prefix}"]`);
+  // The shelf writes the hidden field and tells the form, so whoever listens for changes
+  // (the cast sheet's stage) sees a picked voice like any other edit.
+  if (gender && voice && holder) {
+    form._voiceShelf = mountVoiceShelf(holder, {
+      value: voice.value, gender: gender.value, where,
+      onPick: (v) => {
+        voice.value = v;
+        const g = session.voiceGender(v);
+        if (g && gender.value !== g) gender.value = g;
+        form._voiceShelf.set({ value: v, gender: gender.value });
+        voice.dispatchEvent(new Event("change", { bubbles: true }));
+      },
+    });
+    gender.addEventListener("change", () => {
+      if (session.voiceGender(voice.value) && session.voiceGender(voice.value) !== gender.value) voice.value = "auto";
+      form._voiceShelf.set({ value: voice.value, gender: gender.value });
+    });
+  }
 
   const notes = form.querySelector(`#${prefix}-context`);
   if (!notes) return;
@@ -153,7 +156,7 @@ export function bindPersonaForm(form, prefix = "p") {
 
 /** A persona as a card body: avatar, name, personality, gender and voice, notes badge. */
 export function personaCard(p, { size = 44 } = {}) {
-  const facts = [p.gender ? GENDER_LABEL[p.gender] : "", p.voice && p.voice !== "auto" ? `${p.voice} voice` : "Auto voice"];
+  const facts = [p.gender ? GENDER_LABEL[p.gender] : "", session.voiceFact(p.voice) || "Auto voice"];
   return html`
     <span class="avatar" style="--av:${callerColor(p.name)};--size:${size}px">${initial(p.name)}</span>
     <span class="col grow"><strong>${p.name}</strong><span class="muted small">${p.persona}</span>

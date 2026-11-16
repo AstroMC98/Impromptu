@@ -22,6 +22,7 @@ import { vibeTile } from "../sheets.js";
 import { applyAccent, gelFor } from "../theme.js";
 import { confirmSheet, openSheet } from "../ui.js";
 import { store as local, toast } from "../util.js";
+import { loadVoices } from "../voices.js";
 import { appHeader, bindHeader, templateCard } from "./library.js";
 
 const LENGTHS = [5, 10, 15];
@@ -39,6 +40,7 @@ export async function createView(root, { query }) {
     return null;
   }
   await session.refresh();
+  await loadVoices();
   const saved = local.get("gp_create", {});
   const state = {
     text: "",
@@ -259,7 +261,7 @@ export async function createView(root, { query }) {
     const label = p?.label || (state.pick.kind === "preset" ? session.preset(state.pick.id)?.label : "")
       || (state.pick.kind === "own" ? "custom-style" : "");
     const solo = state.hosts.length === 1;
-    const names = state.hosts.map((h) => h.name).filter(Boolean);
+    const names = state.hosts.map((h) => (session.custom(h.voice)?.kind === "own" ? "you" : h.name)).filter(Boolean);
     const who = names.length === state.hosts.length ? names.join(" and ")
       : names.length ? `${names[0]} and a host the show picks` : solo ? "one host the show picks" : "two hosts the show picks";
     const as = state.stance === "regular" ? (solo ? "a regular person" : "regular people") : (solo ? "an expert" : "experts");

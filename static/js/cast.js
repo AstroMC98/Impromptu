@@ -12,7 +12,7 @@ import { openSheet } from "./ui.js";
 import { toast } from "./util.js";
 
 const bits = (text) => String(text || "").split(",").map((s) => s.trim()).filter(Boolean);
-export const facts = (p) => [p.gender ? GENDER_LABEL[p.gender] : "", p.voice && p.voice !== "auto" ? `${p.voice} voice` : "Voice picked to fit"].filter(Boolean).join(" · ");
+export const facts = (p) => [p.gender ? GENDER_LABEL[p.gender] : "", session.voiceFact(p.voice) || "Voice picked to fit"].filter(Boolean).join(" · ");
 
 /** A host's voice shape in their own colour. */
 export const shape = (name, size) => {
@@ -20,7 +20,8 @@ export const shape = (name, size) => {
   return html`<span class="orb" style="--a:color-mix(in oklch, ${c} 42%, #fff);--b:${c};--size:${size}px" aria-hidden="true"></span>`;
 };
 
-/** One sample at a time (static/voices/<Name>.mp3, recorded by tools/build_voice_samples.py).
+/** One sample at a time: a stock voice's (static/voices/<Name>.mp3, recorded by
+ *  tools/build_voice_samples.py) or a custom voice's preview (session.voiceSample).
  *  `changed` runs whenever what's playing changes, so the screen can show it. */
 export function voicePlayer(changed) {
   const audio = new Audio();
@@ -35,7 +36,7 @@ export function voicePlayer(changed) {
     toggle(voice) {
       if (!voice || voice === "auto" || player.playing === voice) return player.stop();
       player.playing = voice;
-      audio.src = `/static/voices/${encodeURIComponent(voice)}.mp3`;
+      audio.src = session.voiceSample(voice);
       audio.play().catch(() => { player.playing = ""; changed(); });
       changed();
     },
@@ -54,7 +55,7 @@ export const onStage = (p, tag, playing = "", { blankName = "Unnamed host", blan
   <div class="pstage-who">${shape(p.name, 64)}
     <span class="col grow"><strong class="pstage-name">${p.name || blankName}</strong><span class="pstage-facts">${facts(p)}</span></span>
     ${p.voice && p.voice !== "auto" ? html`<button type="button" class="round-btn pstage-hear ${playing === p.voice ? "on" : ""}" data-hear="${p.voice}"
-      aria-label="${playing === p.voice ? "Stop" : `Hear the ${p.voice} voice`}">${icon(playing === p.voice ? "pause" : "play", 18)}</button>` : ""}</div>
+      aria-label="${playing === p.voice ? "Stop" : `Hear ${session.voiceFact(p.voice).toLowerCase()}`}">${icon(playing === p.voice ? "pause" : "play", 18)}</button>` : ""}</div>
   <p class="pstage-say">${p.persona || blankSay}</p>
   ${bits(p.specialties).length || bits(p.likes).length ? html`<div class="pstage-chips">${bits(p.specialties).concat(bits(p.likes)).slice(0, 6).map((b) => html`<span>${b}</span>`)}</div>` : ""}
   ${p.context ? html`<span class="pstage-notes">${icon("lock", 13)}Has private notes</span>` : ""}`;
@@ -68,8 +69,9 @@ const clean = (p) => Object.fromEntries(KEYS.map((k) => [k, p?.[k] ?? (k === "vo
  *    personas:   your saved personas (pushed to if you save a new one)
  *    allowAuto:  offer "Let the show decide" (New pod: a blank host the planner fills in)
  *    allowSave:  offer "Save to my personas"
+ *    where:      "pod" | "cohost" (a call speaks stock voices only; see voices.js)
  *    onDone(host) */
-export function openCastSheet({ title, host, personas = [], allowAuto = false, allowSave = false, onDone }) {
+export function openCastSheet({ title, host, personas = [], allowAuto = false, allowSave = false, where = "pod", onDone }) {
   const cast = session.options.persona_presets || [];
   const body = document.createElement("form");
   body.className = "cast-sheet";
@@ -90,7 +92,7 @@ export function openCastSheet({ title, host, personas = [], allowAuto = false, a
     ${allowSave ? html`<label class="check-row"><input type="checkbox" name="save"><span>Save to my personas</span></label>` : ""}
     <p class="error" role="alert" data-error></p>
     <button class="btn white big block" type="submit">Done</button>`);
-  bindPersonaForm(body, "cast");
+  bindPersonaForm(body, "cast", { where });
 
   const voice = voicePlayer(() => renderStage());
   const renderStage = () => {

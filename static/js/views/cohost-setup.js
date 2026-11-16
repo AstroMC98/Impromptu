@@ -18,6 +18,7 @@ import { loginPath, session } from "../session.js";
 import { applyAccent } from "../theme.js";
 import { confirmSheet, openSheet } from "../ui.js";
 import { store as local, toast } from "../util.js";
+import { loadVoices } from "../voices.js";
 import { appHeader, bindHeader } from "./library.js";
 
 const LENGTHS = [5, 10, 15];
@@ -44,6 +45,7 @@ export async function cohostSetupView(root) {
     return null;
   }
   await session.refresh();
+  await loadVoices();
   const modes = session.options.cohost_modes || [];
   const presets = session.options.persona_presets || [];
   const saved = local.get("gp_cohost", {});
@@ -547,7 +549,7 @@ export async function cohostSetupView(root) {
 
   function editHost() {
     openCastSheet({
-      title: "Your co-host", host: state.host, personas: data.personas,
+      title: "Your co-host", host: state.host, personas: data.personas, where: "cohost",
       onDone: (next) => {
         state.host = hostOf(next);
         renderHost();

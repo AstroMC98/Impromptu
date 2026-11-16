@@ -17,6 +17,7 @@ import { loginPath, session } from "../session.js";
 import { applyAccent } from "../theme.js";
 import { confirmSheet, openSheet } from "../ui.js";
 import { fmtTime, store as local, toast } from "../util.js";
+import { loadVoices } from "../voices.js";
 import { appHeader, bindHeader, templateCard } from "./library.js";
 
 const LENGTHS = [5, 10, 15];
@@ -32,6 +33,7 @@ export async function memoView(root) {
     return null;
   }
   await session.refresh();
+  await loadVoices();
   const saved = local.get("gp_memo", {});
   const limits = session.options.memo || { max_mb: 14, max_seconds: 600 };
   const state = {

@@ -46,6 +46,8 @@ export const api = {
   resetCredits: () => call("POST", "/api/me/credits/reset"),
   // personas and styles
   list: (kind) => call("GET", `/api/${kind}`),
+  // custom voices (voices.js)
+  voices: () => call("GET", "/api/voices"),
   create: (kind, item) => call("POST", `/api/${kind}`, { json: item }),
   update: (kind, itemId, item) => call("PUT", `/api/${kind}/${id(itemId)}`, { json: item }),
   remove: (kind, itemId) => call("DELETE", `/api/${kind}/${id(itemId)}`),

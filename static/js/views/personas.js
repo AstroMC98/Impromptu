@@ -15,6 +15,7 @@ import { loginPath, session } from "../session.js";
 import { applyAccent, callerColor } from "../theme.js";
 import { confirmSheet, openSheet } from "../ui.js";
 import { toast } from "../util.js";
+import { loadVoices, mountVoiceShelf } from "../voices.js";
 import { appHeader, bindHeader } from "./library.js";
 
 const HOUSE_ACCENT = "#6A4FB0";
@@ -32,6 +33,7 @@ export async function personasView(root, { url }) {
     return null;
   }
   applyAccent(document.documentElement, HOUSE_ACCENT);
+  await loadVoices();       // so a custom voice reads by its name, and plays
   const editing = url.searchParams.get("edit");
   const from = url.searchParams.get("from");
   return editing || from ? editor(root, { id: editing && editing !== "new" ? editing : "", from }) : browser(root);
@@ -215,7 +217,7 @@ async function editor(root, { id, from }) {
           <input type="hidden" id="p-voice" value="${state.voice}">
           <p class="muted small">Tap a voice to pick it and hear it.</p>
           <div class="chips" role="radiogroup" aria-label="Gender" data-genders></div>
-          <div class="vtile-grid" role="radiogroup" aria-label="Voice" data-voices></div>
+          <div class="voice-shelf" data-voices></div>
         </section>
 
         <section class="intro-sec">
@@ -276,17 +278,23 @@ async function editor(root, { id, from }) {
     renderStage();
   });
 
+  // The voice shelf (voices.js): picking a voice lets you hear it; tap it again to stop.
+  const shelf = mountVoiceShelf($("[data-voices]"), {
+    value: state.voice, gender: state.gender, playing: () => voice.playing,
+    onPick: (v) => {
+      state.voice = v;
+      state.gender = session.voiceGender(v) || state.gender;
+      renderVoices();
+      renderStage();
+      voice.toggle(v);
+    },
+  });
   const renderVoices = () => {
     $("#p-gender").value = state.gender;
     $("#p-voice").value = state.voice;
     setHtml($("[data-genders]"), html`${["", "female", "male"].map((g) => html`
       <button class="chip" type="button" role="radio" data-gender="${g}" aria-checked="${g === state.gender ? "true" : "false"}" aria-pressed="${g === state.gender ? "true" : "false"}">${GENDER_LABEL[g]}</button>`)}`);
-    setHtml($("[data-voices]"), html`
-      <button type="button" role="radio" class="vtile" data-voice="auto" aria-checked="${state.voice === "auto" ? "true" : "false"}">
-        <strong>Auto</strong><span>${state.gender ? `A ${state.gender} voice picked` : "Picked"} to fit the style</span></button>
-      ${session.voices(state.gender).map((v) => html`
-        <button type="button" role="radio" class="vtile ${voice.playing === v.name ? "playing" : ""}" data-voice="${v.name}" aria-checked="${state.voice === v.name ? "true" : "false"}">
-          <strong>${v.name}<i class="vtile-eq" aria-hidden="true"><b></b><b></b><b></b></i></strong><span>${v.character}${state.gender ? "" : ` · ${v.gender}`}</span></button>`)}`);
+    shelf.set({ value: state.voice, gender: state.gender });
   };
   const renderStage = () => {
     const p = readPersona(form);
@@ -298,7 +306,6 @@ async function editor(root, { id, from }) {
   el.addEventListener("click", (e) => {
     const t = e.target;
     const g = t.closest("[data-gender]");
-    const v = t.closest("[data-voice]");
     const starter = t.closest("[data-starter]");
     const hear = t.closest("[data-hear]");
     if (hear) {
@@ -310,13 +317,6 @@ async function editor(root, { id, from }) {
       renderVoices();
       renderStage();
       el.querySelector(`[data-gender="${state.gender}"]`)?.focus();
-    } else if (v) {
-      state.voice = v.dataset.voice;
-      state.gender = session.voiceGender(state.voice) || state.gender;
-      renderVoices();
-      renderStage();
-      voice.toggle(state.voice);      // picking a voice lets you hear it; tap it again to stop
-      el.querySelector(`[data-voice="${CSS.escape(state.voice)}"]`)?.focus({ preventScroll: true });
     } else if (starter) {
       const area = $("#p-persona");
       area.value = `${starter.dataset.starter.slice(0, -1)} `;

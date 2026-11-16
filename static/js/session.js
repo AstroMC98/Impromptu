@@ -60,8 +60,30 @@ export const session = {
     return (this.options?.voices || []).filter((v) => !gender || v.gender === gender);
   },
 
+  /** Custom voices you may use (voices.js loadVoices): yours and the house ones. */
+  customVoices: { mine: [], house: [], allowance: null, cohostNote: "" },
+
+  /** The record of a custom voice_... you may use, or null (a stock voice, "auto", or not yours). */
+  custom(id) {
+    if (!id || !String(id).startsWith("voice_")) return null;
+    return this.customVoices.mine.find((v) => v.id === id) || this.customVoices.house.find((v) => v.id === id) || null;
+  },
+
   voiceGender(name) {
-    return this.options?.voices.find((v) => v.name === name)?.gender || "";
+    return this.custom(name)?.gender || this.options?.voices.find((v) => v.name === name)?.gender || "";
+  },
+
+  /** How a voice reads in a host's facts: "Kore voice", "Lola Remy, a designed voice", "Your own voice". */
+  voiceFact(voice) {
+    if (!voice || voice === "auto") return "";
+    const c = this.custom(voice);
+    if (c) return c.kind === "own" ? "Your own voice" : `${c.label}, a designed voice`;
+    return String(voice).startsWith("voice_") ? "A custom voice" : `${voice} voice`;
+  },
+
+  /** Where a voice's sample plays from. */
+  voiceSample(voice) {
+    return this.custom(voice) ? `/api/voices/${encodeURIComponent(voice)}/sample` : `/static/voices/${encodeURIComponent(voice)}.mp3`;
   },
 
   personaPreset(id) {
