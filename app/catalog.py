@@ -30,6 +30,14 @@ VOICE_PREFERENCE = {
 }
 
 
+_CUSTOM_VOICE = re.compile(r"^voice_[a-z0-9]{4,64}$")
+
+
+def is_custom_voice(voice: str | None) -> bool:
+    """A voice made on our Google project (designed, adjusted or someone's own), not a stock one."""
+    return bool(_CUSTOM_VOICE.match(voice or ""))
+
+
 def pick_voice(gender: str, avoid: set[str] = frozenset(), like: str = "") -> str:
     """A voice of `gender` not in `avoid`, preferring one with the same character as
     `like` (so swapping a mismatched voice keeps the intended feel)."""

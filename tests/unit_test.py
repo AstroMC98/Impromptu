@@ -10,6 +10,7 @@ import re
 import struct
 import sys
 import tempfile
+import time
 import traceback
 from pathlib import Path
 
@@ -20,7 +21,7 @@ os.environ.setdefault("DATA_DIR", tempfile.mkdtemp(prefix="podcasts-unit-"))
 
 from app import editing as ed  # noqa: E402
 from app import prompts, sources  # noqa: E402
-from app.catalog import VOICE_GENDER  # noqa: E402
+from app.catalog import VOICE_GENDER, VOICES  # noqa: E402
 from app.cohost import cast_cohost  # noqa: E402
 from app.accounts import Accounts, published  # noqa: E402
 from app.audio import Mp3Writer, PcmWindow  # noqa: E402
@@ -2466,6 +2467,170 @@ def _():
         except ValidationError:
             continue
         raise AssertionError(f"accepted {bad}")
+
+
+class _VoiceGoogle:
+    """Google's side of custom voices, in memory: what create/delete/list would do."""
+
+    def __init__(self, env="dev", extra=0):
+        self.kept = [{"id": f"voice_other{i:04d}", "display_name": f"prod:{int(time.time())}:x", "type": "prompted"}
+                     for i in range(extra)]
+        self.n = 0
+        self.env = env
+
+    async def create_voice(self, spec):
+        self.n += 1
+        vid = f"voice_made{self.n:04d}"
+        self.kept.append({"id": vid, "display_name": spec["display_name"], "type": spec["type"]})
+        return vid, b"RIFFpreview"
+
+    async def delete_voice(self, voice_id):
+        self.kept = [v for v in self.kept if v["id"] != voice_id]
+
+    async def saved_voices(self):
+        return list(self.kept)
+
+
+@check("custom voices: yours and house voices work, someone else's is refused, and a gone voice speaks with its stand-in")
+async def _():
+    from app import voices
+    from app.config import Settings
+    s = LocalStore(tempfile.mkdtemp(prefix="voices-"))
+    g, cfg = _VoiceGoogle(), Settings(voice_env="dev")
+    mine, preview = await voices.design(s, g, cfg, uid="ann", label="Bea", description="A woman in her late twenties from Manila, bright.",
+                                        gender="female", language_code="en-PH")
+    assert mine["kind"] == "designed" and mine["fallback"] in VOICES and VOICE_GENDER[mine["fallback"]] == "female"
+    assert g.kept[-1]["display_name"].startswith("dev:") and await voices.preview(s, "ann", mine["id"]) == preview
+    assert await voices.preview(s, "bob", mine["id"]) is None              # not bob's to hear
+    house, _ = await voices.design(s, g, cfg, uid=voices.HOUSE, kind="house", label="Zoe", persona="comedian",
+                                   description="A woman in her thirties, a stand-up comic.", gender="female", fallback="Zephyr")
+    assert house["fallback"] == "Zephyr" and house["owner_uid"] is None
+    # on the way in: Ann may use hers and the house voice; Bob only the house voice
+    hosts = [HostRequest(name="Bea", voice=mine["id"]), HostRequest(name="Zoe", voice=house["id"])]
+    await voices.check_hosts(s, "ann", hosts)
+    assert [(h.gender, h.fallback) for h in hosts] == [("female", mine["fallback"]), ("female", "Zephyr")]
+    await voices.check_hosts(s, "bob", [HostRequest(voice=house["id"])])
+    try:
+        await voices.check_hosts(s, "bob", [HostRequest(name="Bea", voice=mine["id"])])
+        raise AssertionError("bob used ann's voice")
+    except voices.VoiceError as e:
+        assert e.status == 403
+    try:
+        await voices.check_hosts(s, "ann", [HostRequest(voice="voice_")])
+        raise AssertionError("a malformed id got through")
+    except voices.VoiceError:
+        pass
+    # a voice Google no longer has speaks with its stand-in from the start
+    await s.put_item("ann", voices.KIND, {**mine, "missing": True})
+    gone = [HostRequest(voice=mine["id"])]
+    await voices.check_hosts(s, "ann", gone)
+    assert gone[0].voice == mine["fallback"]
+    # deleting: Google and the record; someone else can't
+    try:
+        await voices.delete(s, g, "bob", mine["id"])
+        raise AssertionError("bob deleted ann's voice")
+    except voices.VoiceError as e:
+        assert e.status == 404
+    await voices.delete(s, g, "ann", mine["id"])
+    assert await voices.mine(s, "ann") == [] and all(v["id"] != mine["id"] for v in g.kept)
+
+
+@check("custom voices: three designed voices each, and the project's last slots are kept for house voices")
+async def _():
+    from app import voices
+    from app.config import Settings
+    s = LocalStore(tempfile.mkdtemp(prefix="voices-"))
+    g, cfg = _VoiceGoogle(), Settings(voice_slots=10, voice_reserve=3, voices_per_user=3)
+    make = lambda uid, kind="designed": voices.design(s, g, cfg, uid=uid, kind=kind, label="v", gender="male",
+                                                      description="A man in his forties with a warm voice.")
+    for _ in range(3):
+        await make("ann")
+    try:
+        await make("ann")
+        raise AssertionError("a fourth designed voice")
+    except voices.VoiceError as e:
+        assert "3" in str(e)
+    for _ in range(4):
+        await make(f"u{_}")          # 7 kept: the last 3 of 10 are the reserve
+    try:
+        await make("zed")
+        raise AssertionError("a user took a reserved slot")
+    except voices.VoiceError as e:
+        assert e.status == 503
+    await make(voices.HOUSE, kind="house")                   # house voices may use the reserve
+    for bad in ({"gender": "robot"}, {"description": "hi"}):
+        try:
+            await voices.design(s, g, cfg, uid="amy", label="v", **{"gender": "male", "description": "A man, warm.", **bad})
+            raise AssertionError(f"accepted {bad}")
+        except voices.VoiceError:
+            pass
+
+
+@check("custom voices: the daily tidy-up only deletes its own environment's strays, and marks expired voices missing")
+async def _():
+    from app import voices
+    from app.config import Settings
+    s = LocalStore(tempfile.mkdtemp(prefix="voices-"))
+    await s.create_user({"uid": "ann", "email": "ann@x.test", "name": "Ann", "credits": 0, "created_at": 1})
+    g, cfg = _VoiceGoogle(), Settings(voice_env="dev")
+    kept, _ = await voices.design(s, g, cfg, uid="ann", label="Bea", description="A bright young woman.", gender="female")
+    expired, _ = await voices.design(s, g, cfg, uid="ann", label="Old", description="An older man, gravelly.", gender="male")
+    g.kept = [v for v in g.kept if v["id"] != expired["id"]]                    # Google let it expire
+    now = time.time()
+    old, new = int(now - 2 * 86_400), int(now - 60)
+    g.kept += [{"id": "voice_strayold1", "display_name": f"dev:{old}:x", "type": "prompted"},     # ours, abandoned: goes
+               {"id": "voice_straynew1", "display_name": f"dev:{new}:x", "type": "prompted"},     # ours, a preview in progress: stays
+               {"id": "voice_prodold01", "display_name": f"prod:{old}:x", "type": "prompted"},    # production's: never touched
+               {"id": "voice_noprefix1", "display_name": "made in AI Studio", "type": "prompted"}]  # not ours at all
+    did = await voices.tidy(s, g, cfg, now=now)
+    assert did["deleted"] == ["voice_strayold1"] and did["missing"] == [expired["id"]]
+    left = {v["id"] for v in g.kept}
+    assert {kept["id"], "voice_straynew1", "voice_prodold01", "voice_noprefix1"} <= left and "voice_strayold1" not in left
+    assert next(v for v in await s.list_items("ann", voices.KIND) if v["id"] == expired["id"])["missing"] is True
+
+
+@check("custom voices: speech goes one host at a time, and a voice Google refuses falls back to a stock voice")
+async def _():
+    from app.config import Settings
+    from app.llm import Gemini
+    g = Gemini(Settings(gemini_api_key="test", gemini_base_url=""))
+    calls = []
+
+    async def fake_speech(lines, hosts, client):
+        calls.append(([ln.speaker for ln in lines], [h.voice for h in hosts]))
+        if hosts[0].voice == "voice_gone0001":
+            raise RuntimeError("404 NOT_FOUND voice not found")
+        yield b"\x01\x00"
+    g._speech = fake_speech
+    stock = [Host(name="A", persona="", voice="Kore"), Host(name="B", persona="", voice="Puck")]
+    lines = [Line(speaker="A", text="Hi."), Line(speaker="B", text="Yo."), Line(speaker="B", text="So.")]
+    _ = [c async for c in g.stream_speech(lines, stock)]
+    assert calls == [(["A", "B", "B"], ["Kore", "Puck"])]                 # stock only: one request, as before
+    calls.clear()
+    custom = [Host(name="A", persona="", voice="voice_good0001", fallback="Kore", gender="female"),
+              Host(name="B", persona="", voice="voice_gone0001", fallback="Puck", gender="male")]
+    got = [c async for c in g.stream_speech(lines, custom)]
+    assert calls == [(["A"], ["voice_good0001"]), (["B", "B"], ["voice_gone0001"]), (["B", "B"], ["Puck"])]
+    assert len(got) == 2 and "voice_gone0001" in g.dead_voices
+    calls.clear()
+    _ = [c async for c in g.stream_speech([Line(speaker="B", text="Again.")], custom)]
+    assert calls == [(["B"], ["Puck"])]                                    # known gone: straight to the stand-in
+
+
+@check("custom voices: the planner keeps a host's custom voice, and a co-host call uses its stock stand-in")
+def _():
+    from app.cohost import cast_cohost
+    from app.llm import _reconcile_hosts
+    req = ShowRequest(source="x", style="calm", hosts=[{"name": "Bea", "voice": "voice_bea00001", "gender": "female", "fallback": "Leda"},
+                                                       {"name": "Ravi"}])
+    planned = [Host(name="P1", persona="", voice="Kore", gender="female"), Host(name="P2", persona="", voice="Leda", gender="female")]
+    out = _reconcile_hosts(req, planned)
+    assert (out[0].voice, out[0].fallback, out[0].gender) == ("voice_bea00001", "Leda", "female")
+    assert out[1].voice not in {"voice_bea00001", "Leda"}                  # the second host doesn't take her stand-in
+    co = cast_cohost(HostRequest(name="Bea", voice="voice_bea00001", gender="female", fallback="Leda"))
+    assert (co.voice, co.gender) == ("Leda", "female")
+    co = cast_cohost(HostRequest(name="Max", voice="voice_max00001", gender="male", fallback="Leda"))   # stand-in of the wrong gender
+    assert VOICE_GENDER[co.voice] == "male"
 
 
 @check("starter templates: a stage talk and a solo pod for one host, a talk show for two")

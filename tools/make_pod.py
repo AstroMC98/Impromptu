@@ -46,6 +46,8 @@ def _args() -> argparse.Namespace:
     p.add_argument("--style-label", default="Custom style", help="what to call that style in the library")
     p.add_argument("--names", help="other names for the template's hosts, in order, separated by commas "
                                    "(their voices and personas are kept)")
+    p.add_argument("--voices", help="other voices for the template's hosts, in order, separated by commas: a stock "
+                                    "voice or a custom voice_... the owner may use (app/voices.py); blank keeps the template's")
     p.add_argument("--stance", choices=["expert", "regular"], default="expert",
                    help="how the hosts talk about the subject: as experts (default) or as regular people")
     p.add_argument("--no-cite", action="store_true", help="the hosts don't name where facts come from")
@@ -155,8 +157,18 @@ async def main() -> int:
         fields = {**fields, "hosts": [{**h, "name": n} for h, n in zip(fields["hosts"], called)] + fields["hosts"][len(called):]}
     source, names = await _source(args)
     source = source[: settings.max_source_chars]
+    if args.voices:
+        given = [v.strip() for v in args.voices.split(",")]
+        fields = {**fields, "hosts": [{**h, **({"voice": v, "gender": ""} if v else {})}
+                                      for h, v in zip(fields["hosts"], given)] + fields["hosts"][len(given):]}
     req = ShowRequest(source=source, minutes=args.minutes, language=args.language, source_names=names,
                       stance=args.stance, cite=not args.no_cite, **fields)
+    from app import voices as voices_mod
+    try:
+        await voices_mod.check_hosts(store, owner["uid"], req.hosts)     # theirs, and fills each custom voice's stand-in
+    except voices_mod.VoiceError as exc:
+        print(f"{exc}", file=sys.stderr)
+        return 2
     show_id = secrets.token_urlsafe(9)
     now = time.time()
     title = app_main._working_title(req, source)

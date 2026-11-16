@@ -42,7 +42,7 @@ from typing import Callable
 
 from . import memory, prompts
 from .audio import Mp3Writer
-from .catalog import COHOST_MODES_BY_ID, VOICE_GENDER, VOICES, language_code, pick_voice
+from .catalog import COHOST_MODES_BY_ID, VOICE_GENDER, VOICES, is_custom_voice, language_code, pick_voice
 from .config import Settings
 from .editing import RATE, Take, assemble, build_edit, fallback_plan, raw_mix, scored
 from .limits import TokenBucket
@@ -79,8 +79,13 @@ def _spawn(coro) -> None:
 
 def cast_cohost(wanted: HostRequest) -> Host:
     """The co-host as asked for. A voice that was picked wins and the gender follows
-    it; otherwise the voice is picked to match the gender, so they always agree."""
-    if wanted.voice in VOICES:
+    it; otherwise the voice is picked to match the gender, so they always agree.
+    The live model speaks stock voices only (tried 2026-11-16: "Replicated voice is not
+    supported for this model"), so a custom voice is replaced by its stock stand-in."""
+    if is_custom_voice(wanted.voice):
+        gender = wanted.gender or VOICE_GENDER.get(wanted.fallback, "") or "female"
+        voice = wanted.fallback if VOICE_GENDER.get(wanted.fallback) == gender else pick_voice(gender)
+    elif wanted.voice in VOICES:
         voice, gender = wanted.voice, VOICE_GENDER[wanted.voice]
     else:
         gender = wanted.gender or "female"

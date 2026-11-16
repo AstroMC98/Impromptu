@@ -22,7 +22,7 @@ from google.genai import types
 from pydantic import ValidationError
 
 from . import prompts
-from .catalog import GENDERS, MUSIC_MOODS, TEMPLATES_BY_ID, VOICE_GENDER, VOICES, pick_voice
+from .catalog import GENDERS, MUSIC_MOODS, TEMPLATES_BY_ID, VOICE_GENDER, VOICES, is_custom_voice, pick_voice
 from .config import Settings
 from .craft import steady_note
 from .models import (
@@ -90,6 +90,8 @@ class Gemini:
         self.settings = settings
         self._script_caches: dict[str, _ScriptCache] = {}     # hash of a writer system prompt -> its cache
         self._cache_deletes: set[asyncio.Task] = set()
+        self._voices_client: genai.Client | None = None       # the voices API is v1beta only
+        self.dead_voices: set[str] = set()                     # custom voices Google says are gone
         if settings.gemini_base_url and settings.gemini_base_url.startswith("http://"):
             # The SDK opens Live sessions over wss:// only; the local stub speaks ws://.
             api = self.client._api_client
@@ -454,7 +456,37 @@ class Gemini:
     # ---- speech -------------------------------------------------------------
 
     async def stream_speech(self, lines: list[Line], hosts: list[Host]) -> AsyncIterator[bytes]:
-        """Yield raw 24 kHz mono s16le PCM chunks as Gemini synthesizes them."""
+        """Yield raw 24 kHz mono s16le PCM chunks as Gemini synthesizes them.
+
+        With only stock voices, one request for all the lines, as always. With a custom voice
+        (voices.py), each host's run of lines is its own request: the two-speaker setup takes
+        stock voices only. A custom voice Google refuses before any audio came (expired,
+        deleted) is swapped for the host's stock fallback, and remembered, so the line is
+        still spoken and the rest of the pod doesn't wait on it again."""
+        if not any(is_custom_voice(h.voice) for h in hosts):
+            async for chunk in self._speech(lines, hosts, self.client):
+                yield chunk
+            return
+        by_name = {h.name: h for h in hosts}
+        for speaker, run in _runs(lines):
+            host = by_name.get(speaker) or hosts[0]
+            stand_in = host.fallback if host.fallback in VOICES else pick_voice(host.gender or "female")
+            voice = stand_in if host.voice in self.dead_voices else host.voice
+            started = False
+            try:
+                async for chunk in self._speech(run, [host.model_copy(update={"voice": voice})], self._voices):
+                    started = True
+                    yield chunk
+            except Exception as exc:  # noqa: BLE001
+                if started or not is_custom_voice(voice):
+                    raise
+                if _voice_gone(exc):
+                    self.dead_voices.add(voice)
+                log.warning("custom voice %s didn't speak (%s); %s speaks with %s", voice, str(exc)[:160], host.name, stand_in)
+                async for chunk in self._speech(run, [host.model_copy(update={"voice": stand_in})], self.client):
+                    yield chunk
+
+    async def _speech(self, lines: list[Line], hosts: list[Host], client: genai.Client) -> AsyncIterator[bytes]:
         multi = len(hosts) > 1
         content = []
         for ln in lines:
@@ -475,7 +507,7 @@ class Gemini:
         else:
             speech_config = [{"voice": hosts[0].voice}]
 
-        stream = await self.client.aio.interactions.create(
+        stream = await client.aio.interactions.create(
             model=self.settings.tts_model,
             input=[{"type": "user_input", "content": content}],
             response_format={
@@ -498,6 +530,44 @@ class Gemini:
                     raise ModelOutputError(f"speech stream error: {detail}")
         finally:
             await stream.close()
+
+    # ---- custom voices (voices.py keeps the record of them) -----------------
+
+    @property
+    def _voices(self) -> genai.Client:
+        if self._voices_client is None:
+            opts: dict = {"api_version": "v1beta"}
+            if self.settings.gemini_base_url:
+                opts["base_url"] = self.settings.gemini_base_url
+            self._voices_client = genai.Client(api_key=self.settings.gemini_api_key, http_options=opts)
+        return self._voices_client
+
+    async def create_voice(self, voice: dict) -> tuple[str, bytes]:
+        """Make a voice and keep it on the project (store=True). `voice` is the API's voice
+        object: {"type": "prompted", "display_name", "gender", "language_code",
+        "prompted": {"input"[, "base_voice"]}} to design or adjust one, or {"type":
+        "replicated", "replicated": {"source_audio", "consent_audio"}} for someone's own.
+        Returns its voice_... id and its preview (WAV; empty for someone's own)."""
+        made = await self._voices.aio.voices.create(store=True, voice={"model": self.settings.tts_model, **voice})
+        sample = getattr(made, "sample_audio", None)
+        return made.id, (base64.b64decode(sample.data) if sample is not None and sample.data else b"")
+
+    async def delete_voice(self, voice_id: str) -> None:
+        await self._voices.aio.voices.delete(id=voice_id)
+
+    async def saved_voices(self) -> list[dict]:
+        """Every voice kept on the project, from every environment: [{id, display_name, type}]."""
+        out, token = [], None
+        for _ in range(50):
+            kw: dict = {"type_": ["prompted", "replicated"]}
+            if token:
+                kw["page_token"] = token
+            page = await self._voices.aio.voices.list(**kw)
+            out += [{"id": v.id, "display_name": v.display_name or "", "type": v.type} for v in page.voices or []]
+            token = page.next_page_token
+            if not token:
+                break
+        return out
 
     # ---- live co-hosting ----------------------------------------------------
 
@@ -736,6 +806,24 @@ def _web_source(url: str, title: str) -> dict:
     return {"title": (title or domain)[:200], "url": url, "domain": domain}
 
 
+def _runs(lines: list[Line]) -> list[tuple[str, list[Line]]]:
+    """Consecutive lines by the same speaker, kept together and in order."""
+    out: list[tuple[str, list[Line]]] = []
+    for ln in lines:
+        if out and out[-1][0] == ln.speaker:
+            out[-1][1].append(ln)
+        else:
+            out.append((ln.speaker, [ln]))
+    return out
+
+
+def _voice_gone(exc: Exception) -> bool:
+    """Did Google refuse because the voice itself doesn't exist (any more)? Not a passing outage."""
+    code = getattr(exc, "code", None) or getattr(exc, "status_code", None)
+    text = str(exc).lower()
+    return code in (400, 403, 404) or "not found" in text or "invalid_argument" in text
+
+
 def _reconcile_hosts(req: ShowRequest, planned: list[Host]) -> list[Host]:
     """User choices win over the planner's; names and voices end up distinct, and
     every host's voice matches their gender.
@@ -747,8 +835,15 @@ def _reconcile_hosts(req: ShowRequest, planned: list[Host]) -> list[Host]:
     for i, wanted in enumerate(req.hosts):
         base = planned[i] if i < len(planned) else Host(name=f"Host {i + 1}", persona="", voice="")
         name = (wanted.name.strip() or base.name.strip() or f"Host {i + 1}")[:40]
-        taken = {h.voice for h in hosts}
-        if wanted.voice in VOICES:
+        taken = {h.voice for h in hosts} | {h.fallback for h in hosts if h.fallback}
+        fallback = ""
+        if is_custom_voice(wanted.voice):
+            # Checked as theirs on the way in (voices.check_hosts), which also set its gender
+            # and stock stand-in. The planner's stock pick for this host is only a gap filler.
+            voice = wanted.voice
+            gender = wanted.gender or (base.gender if base.gender in GENDERS else "") or "female"
+            fallback = wanted.fallback if wanted.fallback in VOICES else pick_voice(gender, avoid=taken)
+        elif wanted.voice in VOICES:
             voice, gender = wanted.voice, VOICE_GENDER[wanted.voice]
         else:
             gender = wanted.gender or (base.gender if base.gender in GENDERS else "") or VOICE_GENDER.get(base.voice, "")
@@ -759,7 +854,7 @@ def _reconcile_hosts(req: ShowRequest, planned: list[Host]) -> list[Host]:
         # A persona the user wrote (or picked) is theirs; the planner's only fills gaps.
         persona = wanted.persona.strip() or base.persona
         hosts.append(Host(
-            name=name, persona=persona, voice=voice, gender=gender,
+            name=name, persona=persona, voice=voice, fallback=fallback, gender=gender,
             likes=wanted.likes.strip(), specialties=wanted.specialties.strip(), skills=wanted.skills.strip(),
         ))
 

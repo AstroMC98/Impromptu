@@ -15,7 +15,10 @@ NOTES_CHARS = 20_000                     # a persona's own private context
 
 class HostRequest(BaseModel):
     name: str = ""          # blank = let the planner name the host
-    voice: str = "auto"     # "auto" = let the planner pick from the catalog
+    voice: str = "auto"     # "auto" = let the planner pick from the catalog; or a custom voice_... (voices.py)
+    # A custom voice's stock stand-in: used on calls (the live model only speaks stock
+    # voices) and whenever Google says the custom voice is gone. Filled in by voices.check_hosts.
+    fallback: str = Field(default="", max_length=40)
     persona: str = Field(default="", max_length=600)  # blank = let the planner write one
     gender: Gender = ""
     likes: str = Field(default="", max_length=TRAIT_CHARS)
@@ -283,6 +286,7 @@ class Host(BaseModel):
     name: str
     persona: str
     voice: str
+    fallback: str = ""      # a custom voice's stock stand-in (see HostRequest.fallback)
     gender: str = ""
     likes: str = ""
     specialties: str = ""

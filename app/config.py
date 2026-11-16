@@ -49,6 +49,16 @@ class Settings(BaseSettings):
     tight_handovers: bool = True
     speech_by_turn: bool = False
     speech_turn_words: int = 90          # a longer run is split, so no turn takes too long to voice
+
+    # Custom voices (voices.py; docs/plans/custom-voices.md). A Google project holds
+    # voice_slots saved voices, shared by every user AND every environment on the same
+    # key: voice_env tags the ones this server made, so its tidy-up never touches another's.
+    voice_env: str = "dev"                # "prod" on Cloud Run (deploy.sh)
+    voice_slots: int = 200
+    voice_reserve: int = 12               # kept free for house voices and retries; users can't take these
+    voices_per_user: int = 3              # designed and adjusted voices each person can keep
+    voice_cloning: bool = False           # "your own voice" (Phase 4)
+    voice_tidy: bool = True               # daily: delete this environment's voices nobody kept
     # How many times a finished draft may be thrown away to fit in new input.
     max_rewrites: int = 2
 

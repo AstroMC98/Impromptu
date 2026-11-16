@@ -17,6 +17,9 @@ POST   /api/me/credits/reset             demo: top your credits back up to DEMO_
 GET|POST /api/personas  PUT|DELETE /api/personas/{id}   your speaker personas (with private notes)
 GET|POST /api/styles    PUT|DELETE /api/styles/{id}     your styles
 GET|POST /api/rulebooks PUT|DELETE /api/rulebooks/{id}  your rulebooks: named sets of hard rules
+GET    /api/voices                       your custom voices and the house ones (voices.py)
+GET    /api/voices/{id}/sample           a custom voice's preview (yours or a house voice)
+DELETE /api/voices/{id}                  delete one of your voices
 GET|POST /api/setups    PUT|DELETE /api/setups/{id}     your setups: a whole New pod screen kept under a name
 GET|POST /api/callsetups PUT|DELETE /api/callsetups/{id} the same for the Co-host screen
 GET|POST /api/memosetups PUT|DELETE /api/memosetups/{id} and for the Voice memo screen
@@ -126,8 +129,10 @@ from .accounts import Accounts, User, published
 from .auth import COOKIE, SESSION_MAX_AGE, Auth, AuthError, client_ip, same_origin
 from . import stats as stats_mod
 from . import briefing
+from . import voices as voices_mod
 from . import wake as wake_mod
 from . import watch as watch_mod
+from .catalog import is_custom_voice
 from .catalog import (
     COHOST_MODES, COHOST_MODES_BY_ID, GENDERS, HOST_COLORS, INTRO_OPENINGS, INTRO_OPENINGS_BY_ID, LANGUAGES_COMMON,
     LANGUAGES_MORE, MUSIC_MOODS, PERSONA_PRESETS, STYLE_PRESETS, TEMPLATES,
@@ -203,12 +208,20 @@ async def lifespan(_: FastAPI):
     if swept:
         log.info("marked %d memo pods that were being made before a restart as failed", swept)
     briefings = asyncio.create_task(_briefing_loop())
+    tidy = asyncio.create_task(_voice_tidy_loop()) if settings.voice_tidy and settings.gemini_api_key else None
     yield
     briefings.cancel()
+    if tidy:
+        tidy.cancel()
     await asyncio.gather(rooms.shutdown(timeout=6.0), cohosts.shutdown(timeout=6.0), renders.shutdown(timeout=6.0))
 
 
 app = FastAPI(title="Impromptu", lifespan=lifespan)
+
+
+@app.exception_handler(voices_mod.VoiceError)
+async def _voice_error(_: Request, exc: voices_mod.VoiceError) -> JSONResponse:
+    return JSONResponse(status_code=exc.status, content={"detail": str(exc)})
 app.mount("/static", StaticFiles(directory=STATIC), name="static")
 
 
@@ -817,7 +830,7 @@ def _saved_item_routes(kind: str, model: type[BaseModel], noun: str) -> None:
         except ValidationError as exc:
             raise HTTPException(status_code=422, detail="; ".join(e["msg"] for e in exc.errors())) from exc
         if kind == "personas":
-            if data.get("voice") not in VOICES:
+            if data.get("voice") not in VOICES and not is_custom_voice(data.get("voice")):
                 data["voice"] = "auto"
             voice_gender = VOICE_GENDER.get(data["voice"])
             if voice_gender and data.get("gender") and data["gender"] != voice_gender:
@@ -826,6 +839,21 @@ def _saved_item_routes(kind: str, model: type[BaseModel], noun: str) -> None:
             if voice_gender and not data.get("gender"):
                 data["gender"] = voice_gender
         return {k: v.strip() if isinstance(v, str) else v for k, v in data.items()}
+
+    async def check_voices(uid: str, data: dict) -> dict:
+        """A custom voice anywhere in the item must be the user's own or a house voice."""
+        if kind == "personas":
+            rec = await voices_mod.check_voice(store, uid, data.get("voice", ""))
+            if rec:
+                if data.get("gender") and data["gender"] != rec.get("gender"):
+                    raise HTTPException(status_code=422, detail=(
+                        f"{rec.get('label') or 'That voice'} is a {rec.get('gender')} voice. Pick a {data['gender']} voice, or Auto."))
+                data["gender"] = rec.get("gender") or data.get("gender", "")
+        elif kind == "setups":
+            await voices_mod.check_hosts(store, uid, [HostRequest(**h) for h in data.get("hosts", [])])
+        elif kind == "callsetups":
+            await voices_mod.check_hosts(store, uid, [HostRequest(**data["host"])])
+        return data
 
     @app.get(f"/api/{kind}", name=f"list_{kind}")
     async def list_items(request: Request) -> dict:
@@ -836,7 +864,7 @@ def _saved_item_routes(kind: str, model: type[BaseModel], noun: str) -> None:
     async def create_item(request: Request, payload: dict = Body(...)) -> dict:
         _require_origin(request)
         user = await require_user(request)
-        data = clean(payload)
+        data = await check_voices(user.uid, clean(payload))
         if len(await store.list_items(user.uid, kind)) >= MAX_SAVED_ITEMS:
             raise HTTPException(status_code=422, detail=f"You can keep up to {MAX_SAVED_ITEMS} {noun}s.")
         item = {"id": secrets.token_urlsafe(8), "created_at": time.time(), **data}
@@ -847,7 +875,7 @@ def _saved_item_routes(kind: str, model: type[BaseModel], noun: str) -> None:
     async def update_item(item_id: str, request: Request, payload: dict = Body(...)) -> dict:
         _require_origin(request)
         user = await require_user(request)
-        data = clean(payload)
+        data = await check_voices(user.uid, clean(payload))
         existing = next((i for i in await store.list_items(user.uid, kind) if i["id"] == item_id), None)
         if not existing:
             raise HTTPException(status_code=404, detail=f"No such {noun}.")
@@ -1181,6 +1209,49 @@ _saved_item_routes("callsetups", CallSetupIn, "setup")
 _saved_item_routes("memosetups", MemoSetupIn, "setup")
 
 
+# ---- custom voices (voices.py) --------------------------------------------------------
+
+def _voice_out(rec: dict) -> dict:
+    keep = ("id", "kind", "label", "persona", "gender", "language_code", "fallback", "description", "base_voice",
+            "created_at", "missing")
+    return {k: rec.get(k) for k in keep}
+
+
+@app.get("/api/voices")
+async def list_voices(request: Request) -> dict:
+    """Your custom voices and the house ones, with how many more you can design."""
+    user = await require_user(request)
+    mine = await voices_mod.mine(store, user.uid)
+    designed = sum(1 for v in mine if v.get("kind") == "designed")
+    return {
+        "mine": [_voice_out(v) for v in mine],
+        "house": [_voice_out(v) for v in await voices_mod.house(store)],
+        "allowance": {"designed": designed, "limit": settings.voices_per_user},
+        "cloning": settings.voice_cloning,
+    }
+
+
+@app.get("/api/voices/{voice_id}/sample")
+async def voice_sample(voice_id: str, request: Request) -> Response:
+    user = await require_user(request)
+    data = await voices_mod.preview(store, user.uid, voice_id)
+    if not data:
+        raise HTTPException(status_code=404, detail="No preview for that voice.")
+    return Response(data, media_type="audio/wav", headers={"Cache-Control": "private, max-age=86400"})
+
+
+@app.delete("/api/voices/{voice_id}")
+async def delete_voice(voice_id: str, request: Request) -> dict:
+    """Delete one of your voices. Personas that used it go back to Auto."""
+    _require_origin(request)
+    user = await require_user(request)
+    await voices_mod.delete(store, gemini(), user.uid, voice_id)
+    for p in await store.list_items(user.uid, "personas"):
+        if p.get("voice") == voice_id:
+            await store.put_item(user.uid, "personas", {**p, "voice": "auto", "updated_at": time.time()})
+    return {"ok": True}
+
+
 # ---- connections ---------------------------------------------------------------------
 
 class ConnectRequest(BaseModel):
@@ -1491,6 +1562,18 @@ async def _dispatch_briefings() -> None:
             accounts.forget(user.uid)
 
 
+async def _voice_tidy_loop() -> None:
+    """Once a minute after starting, then daily: this environment's custom voices on Google
+    against the record (voices.tidy)."""
+    await asyncio.sleep(60)
+    while True:
+        try:
+            await voices_mod.tidy(store, gemini(), settings)
+        except Exception:
+            log.exception("voice tidy-up failed")
+        await asyncio.sleep(86_400)
+
+
 async def _briefing_loop() -> None:
     while True:
         try:
@@ -1579,6 +1662,7 @@ async def create_briefing_template(request: Request, payload: dict = Body(...)) 
     _require_origin(request)
     user = await require_user(request)
     data = _clean_template(payload)
+    await voices_mod.check_hosts(store, user.uid, [HostRequest(**h) for h in data.get("hosts") or []])
     if len(await store.list_items(user.uid, "briefing_templates")) >= briefing.MAX_TEMPLATES:
         raise HTTPException(status_code=422, detail=f"You can keep up to {briefing.MAX_TEMPLATES} briefing templates.")
     item = {"id": secrets.token_urlsafe(8), "created_at": time.time(), **data}
@@ -1591,6 +1675,7 @@ async def update_briefing_template(template_id: str, request: Request, payload: 
     _require_origin(request)
     user = await require_user(request)
     data = _clean_template(payload)
+    await voices_mod.check_hosts(store, user.uid, [HostRequest(**h) for h in data.get("hosts") or []])
     existing = next((t for t in await store.list_items(user.uid, "briefing_templates") if t["id"] == template_id), None)
     if existing is None:
         raise HTTPException(status_code=404, detail="No such briefing template.")
@@ -1741,6 +1826,7 @@ async def extract(
 async def create_show(body: NewShow, request: Request) -> dict:
     _require_origin(request)
     user = await require_user(request)
+    await voices_mod.check_hosts(store, user.uid, body.request.hosts)
     intro = await _intro_for(user, body.use_show_intro)
     # Recorded pods, and the direction they're written to, only come from a voice
     # memo; the show's name and intro line only from the creator's saved intro.
@@ -1842,6 +1928,7 @@ async def create_cohost(body: NewCohost, request: Request) -> dict:
     _require_origin(request)
     user = await require_user(request)
     req = body.request
+    await voices_mod.check_hosts(store, user.uid, [req.host])
     if not settings.memory_on:
         req = req.model_copy(update={"use_memory": False})
     cost = _cost(req.minutes)
@@ -2373,6 +2460,7 @@ async def create_memo(request: Request, audio: UploadFile = File(...), options: 
         opts = MemoOptions.model_validate_json(options)
     except ValidationError as exc:
         raise HTTPException(status_code=422, detail="Those memo options aren't valid.") from exc
+    await voices_mod.check_hosts(store, user.uid, opts.hosts)
     cap = settings.memo_max_mb * 1024 * 1024
     data = await audio.read(cap + 1)
     if len(data) > cap:
