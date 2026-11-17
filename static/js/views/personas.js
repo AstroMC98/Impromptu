@@ -93,8 +93,8 @@ async function browser(root) {
     </button>`;
 
   const acts = (p, kind) => html`
-    ${kind === "mine" ? html`<a class="btn white big block" href="/personas?edit=${encodeURIComponent(p.id)}" data-link>${icon("edit", 18)}Edit</a>`
-      : html`<a class="btn white big block" href="/personas?from=${encodeURIComponent(p.id)}" data-link>Make ${p.name.split(" ")[0]} your own</a>`}
+    ${kind === "mine" ? html`<a class="btn white big block" href="/personas?edit=${encodeURIComponent(p.id)}" data-link data-morph=".pstage-sheet .pstage">${icon("edit", 18)}Edit</a>`
+      : html`<a class="btn white big block" href="/personas?from=${encodeURIComponent(p.id)}" data-link data-morph=".pstage-sheet .pstage">Make ${p.name.split(" ")[0]} your own</a>`}
     ${session.options.memory ? html`<a class="btn quiet block" href="/notebook?host=${encodeURIComponent(p.name)}" data-link>${icon("note", 16)}${p.name.split(" ")[0]}'s notebook</a>` : ""}
     ${kind === "mine" ? html`<button class="btn link danger-text" type="button" data-delete="${p.id}">Delete</button>` : ""}`;
 

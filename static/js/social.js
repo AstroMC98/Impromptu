@@ -68,7 +68,7 @@ export function creatorChip(creator) {
 
 export function albumCard(a, { mine = false } = {}) {
   return html`
-    <a class="album-card" href="/album/${a.id}" data-link style="--tile:${a.accent || "#6A4FB0"}">
+    <a class="album-card" href="/album/${a.id}" data-link data-morph style="--tile:${a.accent || "#6A4FB0"}">
       <span class="album-cover" aria-hidden="true">${icon("bars", 26, 2.4)}</span>
       <span class="album-text"><strong>${a.title}</strong>
         <span class="faint small">${a.pods === 1 ? "1 pod" : `${a.pods ?? 0} pods`}${mine ? "" : a.owner_name ? ` · ${a.owner_name}` : ""}</span></span>

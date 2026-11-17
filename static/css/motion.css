@@ -20,6 +20,28 @@
   html[data-vt="to-house"]::view-transition-old(root) { z-index: 2; animation: vt-unflood .68s var(--ease-io) both; }
   html[data-vt="to-house"]::view-transition-new(root) { animation: vt-undim .68s ease both; }
 
+  /* the chrome holds still: the header and the nav are lifted out of the page and only cross-fade
+     where they differ, while the page under them moves */
+  .app-head { view-transition-name: app-head; }
+  .appnav { view-transition-name: app-nav; }
+  /* the page's stage card carries over: beside the list, in an editor, on the briefing page, it moves
+     and resizes from where it was to where it lands instead of sliding away and back. A tapped album
+     card or a persona's sheet gets the same name for one capture (router.js morph), so it grows into it. */
+  main .intro-stage { view-transition-name: stage; }
+  ::view-transition-group(stage) { animation-duration: var(--dur-smooth); animation-timing-function: var(--spring-smooth); }
+  ::view-transition-old(stage), ::view-transition-new(stage) { height: 100%; object-fit: cover; overflow: clip; }
+  ::view-transition-old(stage) { animation-duration: .2s; }
+  ::view-transition-new(stage) { animation-duration: .32s; }
+  ::view-transition-image-pair(stage) { border-radius: 28px; overflow: clip; }
+  /* a stage on only one side has nothing to become: it leaves and arrives with the page */
+  html[data-vt="forward"]::view-transition-old(stage):only-child { animation: vt-leave-left .22s var(--ease-in) both; }
+  html[data-vt="forward"]::view-transition-new(stage):only-child { animation: vt-enter-right var(--dur-smooth) var(--spring-smooth) both; }
+  html[data-vt="back"]::view-transition-old(stage):only-child { animation: vt-leave-right .22s var(--ease-in) both; }
+  html[data-vt="back"]::view-transition-new(stage):only-child { animation: vt-enter-left var(--dur-smooth) var(--spring-smooth) both; }
+  ::view-transition-group(app-head), ::view-transition-group(app-nav) { animation-duration: .24s; }
+  /* into and out of an on-air screen the whole page floods, chrome and stage card included */
+  html[data-vt^="to-"] :is(.app-head, .appnav, main .intro-stage) { view-transition-name: none !important; }
+
   @keyframes vt-leave-left { to { opacity: 0; transform: translateX(-28px); } }
   @keyframes vt-leave-right { to { opacity: 0; transform: translateX(28px); } }
   @keyframes vt-enter-right { from { opacity: 0; transform: translateX(36px); } }

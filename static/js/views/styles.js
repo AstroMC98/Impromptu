@@ -86,8 +86,8 @@ async function browser(root) {
       <span class="ptile-text"><strong>${s.name}</strong><span class="ptile-say">${s.prompt}</span></span>
     </button>`;
   const acts = (s, kind) => html`
-    ${kind === "mine" ? html`<a class="btn white big block" href="/styles?edit=${encodeURIComponent(s.id)}" data-link>${icon("edit", 18)}Edit</a>`
-      : html`<a class="btn white big block" href="/styles?from=${encodeURIComponent(s.id)}" data-link>Start your own from it</a>`}
+    ${kind === "mine" ? html`<a class="btn white big block" href="/styles?edit=${encodeURIComponent(s.id)}" data-link data-morph=".pstage-sheet .pstage">${icon("edit", 18)}Edit</a>`
+      : html`<a class="btn white big block" href="/styles?from=${encodeURIComponent(s.id)}" data-link data-morph=".pstage-sheet .pstage">Start your own from it</a>`}
     <a class="btn quiet block" href="/new" data-link>${icon("plus", 16)}Make a pod</a>
     ${kind === "mine" ? html`<button class="btn link danger-text" type="button" data-delete="${s.id}">Delete</button>` : ""}`;
 
