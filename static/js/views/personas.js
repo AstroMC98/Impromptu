@@ -15,7 +15,7 @@ import { loginPath, session } from "../session.js";
 import { applyAccent, callerColor } from "../theme.js";
 import { confirmSheet, openSheet } from "../ui.js";
 import { toast } from "../util.js";
-import { loadVoices, mountVoiceShelf } from "../voices.js";
+import { loadVoices, mountVoiceShelf, yourVoicesSheet } from "../voices.js";
 import { appHeader, bindHeader } from "./library.js";
 
 const HOUSE_ACCENT = "#6A4FB0";
@@ -394,7 +394,9 @@ async function editor(root, { id, from }) {
           <button class="btn link danger-text" type="button" data-vs-delete>Delete this voice</button></div>
         <button class="btn link" type="button" data-vs-open>Describe a new voice instead</button></div>`;
     } else {
-      body = html`<button class="btn quiet studio-open" type="button" data-vs-open>Describe a voice${left ? "" : " (none left)"}</button>`;
+      const designed = session.customVoices.mine.some((v) => v.kind === "designed" && v.kept !== false);
+      body = html`<button class="btn quiet studio-open" type="button" data-vs-open>Describe a voice${left ? "" : " (none left)"}</button>
+        ${designed ? html`<button class="btn link" type="button" data-vs-manage>${left ? "Your voices" : "Delete one of your voices to make room"}</button>` : ""}`;
     }
     setHtml(box, body);
   };
@@ -525,9 +527,16 @@ async function editor(root, { id, from }) {
       studio.step = "idle";
       setVoice(studio.before);
       renderStudio();
+    } else if (hit("[data-vs-manage]")) {
+      yourVoicesSheet({
+        onChange: (gone) => {
+          if (state.voice === gone) setVoice("auto");
+          renderStudio();
+        },
+      });
     } else if (hit("[data-vs-delete]")) {
       const v = session.custom(state.voice);
-      if (!v || !(await confirmSheet({ title: `Delete ${v.label}?`, message: "Personas that use it go back to Auto. Pods already made keep their audio.", confirm: "Delete", danger: true }))) return;
+      if (!v || !(await confirmSheet({ title: `Delete ${v.label}?`, message: "Personas and setups that use it switch to a studio voice. Pods already made keep their audio.", confirm: "Delete", danger: true }))) return;
       try {
         voice.stop();
         await api.deleteVoice(v.id);

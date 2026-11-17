@@ -18,6 +18,9 @@
 #   DEMO_RESET_CREDITS     default 30: anyone can top up to this from the You page; 0 turns it off
 #   GEMINI_API_KEY         asked for on the first run if not set; kept in Secret Manager
 #   MEMORY                 default 4Gi: the Cloud Run instance's memory
+#   CUSTOM_VOICES          default true: people design and adjust voices (app/voices.py)
+#   VOICES_PER_USER        default 2: designed voices each person keeps (200 per Google project, shared)
+#   VOICE_CLONING          default false: "your own voice" (/you/voice)
 # To change the Gemini key later:
 #   printf '%s' 'new key' | gcloud secrets versions add gemini-api-key --data-file=- --project PROJECT_ID
 # then re-run this script (Cloud Run reads :latest at deploy time).
@@ -32,6 +35,10 @@ FIREBASE_AUTH_DOMAIN="${FIREBASE_AUTH_DOMAIN:-${PROJECT_ID}.firebaseapp.com}"
 SIGNUP_CREDITS="${SIGNUP_CREDITS:-0}"
 DEMO_RESET_CREDITS="${DEMO_RESET_CREDITS:-30}"
 MEMORY="${MEMORY:-4Gi}"     # the live service was raised from 2Gi to 4Gi by hand; keep it there
+# Set here, not by hand on Cloud Run: every deploy replaces all the service's env vars.
+CUSTOM_VOICES="${CUSTOM_VOICES:-true}"
+VOICES_PER_USER="${VOICES_PER_USER:-2}"
+VOICE_CLONING="${VOICE_CLONING:-false}"
 SERVICE="podcasts"
 REPO="podcasts"
 BUCKET="${PROJECT_ID}-podcasts"
@@ -166,6 +173,7 @@ ENV_VARS+="|PUBLIC_URL=$PUBLIC_URL|WAKE_QUEUE=$WAKE_QUEUE"
 # Custom voices made here are tagged "prod", so the tidy-up never touches ones made locally
 # on the same Gemini key, and the other way round (app/voices.py).
 ENV_VARS+="|VOICE_ENV=prod"
+ENV_VARS+="|CUSTOM_VOICES=$CUSTOM_VOICES|VOICES_PER_USER=$VOICES_PER_USER|VOICE_CLONING=$VOICE_CLONING"
 g run deploy "$SERVICE" \
   --image "$IMAGE" --region "$REGION" --service-account "$RUN_SA" \
   --allow-unauthenticated --execution-environment gen2 \
