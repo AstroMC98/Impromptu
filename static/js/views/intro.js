@@ -57,42 +57,33 @@ export async function introView(root) {
         <h1 class="two">Your show intro.<span class="ask">How every pod opens.</span></h1>
       </div></div>
       <form class="intro-form" data-form>
-        <section class="intro-sec">
-          <h2 class="create-h2 first">Name your show</h2>
+        <section class="intro-sec form-card" aria-labelledby="in-show-h">
+          <h2 id="in-show-h" class="form-card-h"><span class="form-card-n" aria-hidden="true">1</span>Your show</h2>
           <label class="sr-only" for="in-name">Show name</label>
           <input id="in-name" class="field intro-name" maxlength="60" required placeholder="Walk &amp; Talk" value="${intro?.show_name || ""}">
           <label class="field-label" for="in-line">A line of your own <span class="faint small">optional</span></label>
           <input id="in-line" class="field" maxlength="200" placeholder="the show where big ideas start on a walk" value="${intro?.intro_line || ""}">
-          <div class="chips" aria-label="Ways to start your line">
+          <div class="chips starters" aria-label="Ways to start your line">
             ${STARTERS.map((s) => html`<button class="chip" type="button" data-starter="${s}">${s}</button>`)}
           </div>
         </section>
 
-        <section class="intro-sec">
-          <h2 class="create-h2">How it opens</h2>
+        <section class="intro-sec form-card" aria-labelledby="in-open-h">
+          <h2 id="in-open-h" class="form-card-h"><span class="form-card-n" aria-hidden="true">2</span>How it opens</h2>
           <div class="open-grid" role="radiogroup" aria-label="How the hosts open" data-openings></div>
-        </section>
-
-        <section class="intro-sec">
-          <h2 class="create-h2">Theme music</h2>
-          <div class="mtile-grid" role="radiogroup" aria-label="Theme music" data-music-list></div>
-        </section>
-
-        ${ownVoice ? html`<section class="intro-sec">
-          <h2 class="create-h2">Who says the welcome</h2>
-          <button type="button" role="switch" class="radio-card research-card" data-own-welcome aria-checked="false">
+          ${ownVoice ? html`<button type="button" role="switch" class="radio-card research-card" data-own-welcome aria-checked="false">
             <span class="radio-dot" aria-hidden="true"></span>
             <span class="radio-text"><span class="radio-title">Say the welcome in my voice</span>
               <span class="radio-desc">You welcome listeners to your show in your own voice, then the hosts start. Pods with it say they use an AI copy of your voice.</span></span>
-          </button>
-        </section>` : ""}
+          </button>` : ""}
+        </section>
 
-        <section class="intro-sec">
-          <button type="button" role="switch" class="radio-card research-card" data-enabled aria-checked="true">
-            <span class="radio-dot" aria-hidden="true"></span>
-            <span class="radio-text"><span class="radio-title">Use it on new pods</span>
-              <span class="radio-desc">You can still switch it off for any one pod.</span></span>
-          </button>
+        <section class="intro-sec form-card" aria-labelledby="in-music-h">
+          <h2 id="in-music-h" class="form-card-h"><span class="form-card-n" aria-hidden="true">3</span>Theme music</h2>
+          <div class="pickrow" data-pickrow></div>
+          <div class="pickrow-panel" id="in-music" data-pickpanel hidden>
+            <div class="mtile-grid" role="radiogroup" aria-label="Theme music" data-music-list></div>
+          </div>
         </section>
 
         <aside class="intro-side" aria-label="How it will sound">
@@ -104,6 +95,11 @@ export async function introView(root) {
             <div class="intro-hosts" aria-hidden="true">${orb(0, "", 30)}${orb(1, "", 30)}<span data-stage-style></span></div>
           </div>
           <div class="intro-go">
+            <button type="button" role="switch" class="switch-row intro-enabled" data-enabled aria-checked="true">
+              <span class="switch-text"><span class="switch-title">Use it on new pods</span>
+                <span class="switch-desc">You can still switch it off for any one pod.</span></span>
+              <span class="switch" aria-hidden="true"></span>
+            </button>
             <p class="error" role="alert" data-error></p>
             <button class="btn white big block" type="submit">Save</button>
             ${state.saved ? html`<button class="btn link danger-text" type="button" data-remove>Remove my show intro</button>` : ""}
@@ -135,11 +131,28 @@ export async function introView(root) {
       ${playable ? html`<button type="button" class="round-btn mtile-play" data-play="${value}"
         aria-label="${state.playing === value ? "Stop" : "Hear"} ${title}">${icon(state.playing === value ? "pause" : "play", 16)}</button>` : ""}
     </div>`;
-  const renderMusic = () => setHtml($("[data-music-list]"), html`
-    ${tile("auto", "Matched to each pod", "Picked to suit each pod's vibe", "", false)}
-    ${packs.map((p) => tile(p.id, p.label, `${p.mood[0].toUpperCase()}${p.mood.slice(1)} · studio library`, MOOD_ACCENT[p.mood] || HOUSE_ACCENT, true))}
-    ${mine.map((m) => tile(m.id, m.label, "Made for you", HOUSE_ACCENT, false))}
-    ${tile("none", "No music", "Just the hosts' welcome", "", false)}`);
+  // every theme as [value, title, description, accent, playable]
+  const themes = () => [
+    ["auto", "Matched to each pod", "Picked to suit each pod's vibe", "", false],
+    ...packs.map((p) => [p.id, p.label, `${p.mood[0].toUpperCase()}${p.mood.slice(1)} · studio library`, MOOD_ACCENT[p.mood] || HOUSE_ACCENT, true]),
+    ...mine.map((m) => [m.id, m.label, "Made for you", HOUSE_ACCENT, false]),
+    ["none", "No music", "Just the hosts' welcome", "", false],
+  ];
+  let panelOpen = false;     // the theme list only opens when you ask
+  /** The theme you have on one line: its cover, play, and Change. */
+  const renderPick = () => {
+    const [value, title, desc, accent, playable] = themes().find((t) => t[0] === state.music) || themes()[0];
+    const on = state.playing === value;
+    setHtml($("[data-pickrow]"), html`
+      <span class="mtile-cover" style="${accent ? coverStyle(title, accent) : ""};--k:${accent || "transparent"}" aria-hidden="true">${accent ? "" : icon(value === "none" ? "close" : "sparkle", 18)}</span>
+      <span class="pickrow-text"><strong>${title}</strong><span>${desc}</span></span>
+      ${playable ? html`<button type="button" class="round-btn pickrow-play ${on ? "on" : ""}" data-play="${value}" aria-label="${on ? "Stop" : "Hear"} ${title}">${icon(on ? "pause" : "play", 16)}</button>` : ""}
+      <button type="button" class="btn ${panelOpen ? "white" : "quiet"} small-btn pickrow-change" data-picktoggle aria-expanded="${panelOpen ? "true" : "false"}" aria-controls="in-music">${panelOpen ? "Done" : "Change"}</button>`);
+  };
+  const renderMusic = () => {
+    setHtml($("[data-music-list]"), html`${themes().map(([v, t, d, a, p]) => tile(v, t, d, a, p))}`);
+    renderPick();
+  };
 
   const renderStage = () => {
     const o = opening();
@@ -150,6 +163,7 @@ export async function introView(root) {
     $("[data-preview]").textContent = state.ownWelcome ? `You, in your voice: ${said} Then the hosts start.` : said;
     $("[data-stage-music]").textContent = state.music === "none" ? "No music, straight to the hosts" : `♪ ${musicLabel()}, then`;
     $("[data-stage-style]").textContent = o.label;
+    $(".starters").hidden = Boolean(line);      // a starter replaces the line, so only offer them on an empty one
   };
   const renderEnabled = () => {
     $("[data-enabled]").setAttribute("aria-checked", String(state.enabled));
@@ -179,7 +193,12 @@ export async function introView(root) {
         player.play().catch(() => { stop(); renderMusic(); });
       }
       renderMusic();
-      el.querySelector(`[data-play="${id}"]`)?.focus();
+      el.querySelector(play.classList.contains("pickrow-play") ? ".pickrow-play" : `.mtile [data-play="${id}"]`)?.focus();
+    } else if (t.closest("[data-picktoggle]")) {
+      panelOpen = !panelOpen;
+      $("[data-pickpanel]").hidden = !panelOpen;
+      renderPick();
+      $("[data-picktoggle]")?.focus({ preventScroll: true });
     } else if (m) {
       state.music = m.dataset.music;
       renderMusic();

@@ -205,56 +205,56 @@ async function editor(root, { id, from }) {
         <h1 class="two">${title[0]}<span class="ask">${title[1]}</span></h1>
       </div></div>
       <form class="intro-form persona-form" data-form>
-        <section class="intro-sec">
-          <h2 class="create-h2 first">Name them</h2>
+        <input type="hidden" id="p-gender" value="${state.gender}">
+        <input type="hidden" id="p-voice" value="${state.voice}">
+
+        <section class="intro-sec form-card" aria-labelledby="pe-who">
+          <h2 id="pe-who" class="form-card-h"><span class="form-card-n" aria-hidden="true">1</span>Who they are</h2>
           <label class="sr-only" for="p-name">Name</label>
           <input id="p-name" class="field intro-name" maxlength="40" required placeholder="Dr. Maya Reyes" value="${start.name || ""}">
-        </section>
-
-        <section class="intro-sec">
-          <h2 class="create-h2">Their voice</h2>
-          <input type="hidden" id="p-gender" value="${state.gender}">
-          <input type="hidden" id="p-voice" value="${state.voice}">
-          <p class="muted small">Tap a voice to pick it and hear it.</p>
-          <div class="chips" role="radiogroup" aria-label="Gender" data-genders></div>
-          ${session.options.custom_voices ? html`<div class="voice-studio" data-studio aria-live="polite"></div>` : ""}
-          <div class="voice-shelf" data-voices></div>
-        </section>
-
-        <section class="intro-sec">
-          <h2 class="create-h2">Their personality</h2>
-          <label class="sr-only" for="p-persona">Personality</label>
+          <p class="field-label" id="pe-gender">Gender</p>
+          <div class="chips" role="radiogroup" aria-labelledby="pe-gender" data-genders></div>
+          <label class="field-label" for="p-persona">Personality</label>
           <textarea id="p-persona" class="field area short" maxlength="600" required
             placeholder="A marine biologist who gets giddy about octopuses, explains with sea analogies, and gently corrects myths.">${start.persona || ""}</textarea>
-          <div class="chips" aria-label="Ways to start">
+          <div class="chips starters" aria-label="Ways to start">
             ${STARTERS.map((s) => html`<button class="chip" type="button" data-starter="${s}">${s}</button>`)}
           </div>
         </section>
 
-        <section class="intro-sec">
-          <h2 class="create-h2">What they love and know <span class="faint">optional</span></h2>
-          ${TRAITS.map(([key, label, hint]) => html`
-            <label class="field-label" for="p-${key}">${label}</label>
-            <input id="p-${key}" class="field" maxlength="300" value="${start[key] || ""}" placeholder="${hint}">`)}
+        <section class="intro-sec form-card" aria-labelledby="pe-voice">
+          <h2 id="pe-voice" class="form-card-h"><span class="form-card-n" aria-hidden="true">2</span>How they sound</h2>
+          <div class="pickrow" data-pickrow></div>
+          <div class="pickrow-panel" id="pe-voices" data-pickpanel hidden>
+            <div class="voice-shelf" data-voices></div>
+            ${session.options.custom_voices ? html`<div class="voice-studio" data-studio aria-live="polite"></div>` : ""}
+          </div>
         </section>
 
-        <section class="intro-sec">
-          <h2 class="create-h2">Their own notes <span class="faint">optional</span></h2>
-          <p class="muted small">Private: only this host knows them, and listeners never see them.</p>
-          <label class="sr-only" for="p-context">Their own notes</label>
-          <textarea id="p-context" class="field area" maxlength="${NOTES_CHARS}"
-            placeholder="Background, stories, expertise, opinions: anything this host should know and bring up when it fits.">${start.context || ""}</textarea>
-          <div class="notes-tools">
-            <button type="button" class="btn quiet small-btn" data-notes-file>${icon("file", 14)}Add from a file</button>
-            <button type="button" class="btn quiet small-btn" data-notes-link>${icon("link", 14)}Add from a link</button>
-            <input type="file" data-notes-input hidden accept="${(session.options.file_types || []).join(",")}">
+        <section class="intro-sec form-card" aria-labelledby="pe-know">
+          <h2 id="pe-know" class="form-card-h"><span class="form-card-n" aria-hidden="true">3</span>What they bring <span class="faint">optional</span></h2>
+          <p class="muted small">What they love and know. The show brings it up when it fits.</p>
+          <div class="trait-grid">${TRAITS.map(([key, label, hint]) => html`
+            <div class="trait"><label class="field-label" for="p-${key}">${label}</label>
+              <input id="p-${key}" class="field" maxlength="300" value="${start[key] || ""}" placeholder="${hint}"></div>`)}
           </div>
-          <div class="row gap notes-link" data-notes-linkrow hidden>
-            <label class="sr-only" for="p-notes-url">Link to a page or PDF</label>
-            <input id="p-notes-url" class="field" type="url" inputmode="url" placeholder="https://…">
-            <button type="button" class="btn quiet" data-notes-fetch>Fetch</button>
+          <div class="form-card-sub">
+            <label class="field-label notes-h" for="p-context">${icon("lock", 14)}Private notes</label>
+            <p class="muted small">Only this host knows them. Listeners never see them.</p>
+            <textarea id="p-context" class="field area" maxlength="${NOTES_CHARS}"
+              placeholder="Background, stories, expertise, opinions: anything this host should know and bring up when it fits.">${start.context || ""}</textarea>
+            <div class="notes-tools">
+              <button type="button" class="btn quiet small-btn" data-notes-file>${icon("file", 14)}Add from a file</button>
+              <button type="button" class="btn quiet small-btn" data-notes-link>${icon("link", 14)}Add from a link</button>
+              <input type="file" data-notes-input hidden accept="${(session.options.file_types || []).join(",")}">
+            </div>
+            <div class="row gap notes-link" data-notes-linkrow hidden>
+              <label class="sr-only" for="p-notes-url">Link to a page or PDF</label>
+              <input id="p-notes-url" class="field" type="url" inputmode="url" placeholder="https://…">
+              <button type="button" class="btn quiet" data-notes-fetch>Fetch</button>
+            </div>
+            <p class="faint small" data-notes-meta aria-live="polite"></p>
           </div>
-          <p class="faint small" data-notes-meta aria-live="polite"></p>
         </section>
 
         <aside class="intro-side" aria-label="Who you're making">
@@ -277,7 +277,41 @@ async function editor(root, { id, from }) {
     if (dead) return;
     for (const b of el.querySelectorAll("[data-voice]")) b.classList.toggle("playing", b.dataset.voice === voice.playing);
     renderStage();
+    renderPick();
   });
+  let panelOpen = false;      // the voice list (and describing a voice) only opens when you ask
+
+  /** The voice on one line: what it is, a play button, and Change. */
+  const voiceInfo = (v) => {
+    if (!v || v === "auto") {
+      const g = state.gender ? `a ${state.gender} voice` : "a voice";
+      return { title: "Picked by the show", sub: `Each pod picks ${g} to fit its style` };
+    }
+    const c = session.custom(v);
+    const first = (d) => (d ? d.split(/[.:]/)[0] : "");
+    if (c?.kind === "own") return { title: "Your voice", sub: "Your own · only you can use it" };
+    if (c?.kind === "house") return { title: c.label, sub: first(c.description) || "A house voice" };
+    if (c) return { title: c.label, sub: first(c.description) || "A voice you designed" };
+    const stock = (session.options.voices || []).find((x) => x.name === v);
+    return { title: v, sub: stock ? `${stock.character} · studio voice` : "A custom voice" };
+  };
+  const renderPick = () => {
+    const box = $("[data-pickrow]");
+    if (!box) return;
+    const v = state.voice;
+    const info = voiceInfo(v);
+    const on = voice.playing === v;
+    setHtml(box, html`
+      ${v && v !== "auto" ? html`<button type="button" class="round-btn pickrow-play ${on ? "on" : ""}" data-hear="${v}" aria-label="${on ? "Stop" : `Hear ${info.title}`}">${icon(on ? "pause" : "play", 18)}</button>`
+        : html`<span class="pickrow-auto" aria-hidden="true">${icon("sparkle", 18)}</span>`}
+      <span class="pickrow-text"><strong>${info.title}</strong><span>${info.sub}</span></span>
+      <button type="button" class="btn ${panelOpen ? "white" : "quiet"} small-btn pickrow-change" data-picktoggle aria-expanded="${panelOpen ? "true" : "false"}" aria-controls="pe-voices">${panelOpen ? "Done" : "Change"}</button>`);
+  };
+  const openPanel = (open) => {
+    panelOpen = open;
+    $("[data-pickpanel]").hidden = !open;
+    renderPick();
+  };
 
   // The voice shelf (voices.js): picking a voice lets you hear it; tap it again to stop.
   const shelf = mountVoiceShelf($("[data-voices]"), {
@@ -294,14 +328,16 @@ async function editor(root, { id, from }) {
   const renderVoices = () => {
     $("#p-gender").value = state.gender;
     $("#p-voice").value = state.voice;
-    setHtml($("[data-genders]"), html`${["", "female", "male"].map((g) => html`
-      <button class="chip" type="button" role="radio" data-gender="${g}" aria-checked="${g === state.gender ? "true" : "false"}" aria-pressed="${g === state.gender ? "true" : "false"}">${GENDER_LABEL[g]}</button>`)}`);
+    setHtml($("[data-genders]"), html`${["female", "male", ""].map((g) => html`
+      <button class="chip" type="button" role="radio" data-gender="${g}" aria-checked="${g === state.gender ? "true" : "false"}" aria-pressed="${g === state.gender ? "true" : "false"}">${g ? GENDER_LABEL[g] : "Either"}</button>`)}`);
     shelf.set({ value: state.voice, gender: state.gender });
+    renderPick();
   };
   const renderStage = () => {
     const p = readPersona(form);
     applyAccent($("[data-stage]"), callerColor(p.name || "?"));
     setHtml($("[data-stage]"), onStage(p, "On the mic", voice.playing));
+    $(".starters").hidden = Boolean(p.persona);      // a starter replaces the text, so only offer them on an empty one
   };
 
   el.addEventListener("input", renderStage);
@@ -311,8 +347,12 @@ async function editor(root, { id, from }) {
     const starter = t.closest("[data-starter]");
     const hear = t.closest("[data-hear]");
     if (hear) {
+      const where = hear.classList.contains("pickrow-play") ? ".pickrow-play" : ".pstage-hear";
       voice.toggle(hear.dataset.hear);
-      el.querySelector("[data-hear]")?.focus({ preventScroll: true });
+      el.querySelector(where)?.focus({ preventScroll: true });
+    } else if (t.closest("[data-picktoggle]")) {
+      openPanel(!panelOpen);
+      el.querySelector("[data-picktoggle]")?.focus({ preventScroll: true });
     } else if (g) {
       state.gender = g.dataset.gender;
       if (state.voice !== "auto" && state.gender && session.voiceGender(state.voice) !== state.gender) { state.voice = "auto"; voice.stop(); }
@@ -346,6 +386,7 @@ async function editor(root, { id, from }) {
   const renderStudio = () => {
     const box = $("[data-studio]");
     if (!box) return;
+    if (studio.step !== "idle" && !panelOpen) openPanel(true);   // never hide a voice being made
     const a = session.customVoices.allowance;
     const left = a ? Math.max(0, a.limit - a.designed) : 3;
     const err = studio.error ? html`<p class="error" role="alert">${studio.error}</p>` : "";
@@ -371,7 +412,7 @@ async function editor(root, { id, from }) {
         <p class="faint small">${Math.round((Date.now() - studio.t0) / 1000)} s · usually about 15 seconds</p></div>`;
     } else if (studio.step === "preview") {
       body = html`<div class="studio-card"><strong>Here it is.</strong>
-        <p class="muted small">Play it on the stage${wide() ? " beside" : " above"}. Keep it, or try a different description.</p>
+        <p class="muted small">Press play above to hear it again. Keep it, or try a different description.</p>
         ${err}
         <div class="studio-acts"><button class="btn white" type="button" data-vs-keep>Keep</button>
           <button class="btn quiet" type="button" data-vs-again>Try again</button></div></div>`;
@@ -380,7 +421,7 @@ async function editor(root, { id, from }) {
         <div class="seg-tabs studio-compare" role="tablist" aria-label="Compare">
           <button type="button" role="tab" class="seg-tab" data-vs-side="before" aria-selected="${studio.side === "before" ? "true" : "false"}">Before</button>
           <button type="button" role="tab" class="seg-tab" data-vs-side="after" aria-selected="${studio.side === "after" ? "true" : "false"}">After</button></div>
-        <p class="faint small">Switch and play it on the stage. Keeping the new one replaces the old, so it doesn't use another of your voices.</p>
+        <p class="faint small">Switch, then press play above. Keeping the new one replaces the old, so it doesn't use another of your voices.</p>
         ${err}
         <div class="studio-acts"><button class="btn white" type="button" data-vs-keepadj>Keep the new one</button>
           <button class="btn quiet" type="button" data-vs-undo>Undo</button></div></div>`;
@@ -395,8 +436,9 @@ async function editor(root, { id, from }) {
         <button class="btn link" type="button" data-vs-open>Describe a new voice instead</button></div>`;
     } else {
       const designed = session.customVoices.mine.some((v) => v.kind === "designed" && v.kept !== false);
-      body = html`<button class="btn quiet studio-open" type="button" data-vs-open>Describe a voice${left ? "" : " (none left)"}</button>
-        ${designed ? html`<button class="btn link" type="button" data-vs-manage>${left ? "Your voices" : "Delete one of your voices to make room"}</button>` : ""}`;
+      body = html`<div class="studio-idle"><span class="muted small">Not hearing them here?</span>
+        <button class="btn quiet small-btn studio-open" type="button" data-vs-open>${icon("sparkle", 14)}Describe a voice${left ? "" : " (none left)"}</button>
+        ${designed ? html`<button class="btn link" type="button" data-vs-manage>${left ? "Your voices" : "Delete one of your voices to make room"}</button>` : ""}</div>`;
     }
     setHtml(box, body);
   };

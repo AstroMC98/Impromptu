@@ -1674,6 +1674,7 @@ async def _briefing_loop() -> None:
 
 
 @app.get("/briefings")
+@app.get("/briefings/template")      # a reload or a shared link lands here too, not only in-app navigation
 async def briefings_page(request: Request) -> HTMLResponse:
     return _index(request)
 

@@ -87,6 +87,12 @@ ROUTES = [   # name, path, signed in?
     ("connections", "/connections", True),
     ("albums", "/albums", True),
     ("stats", "/stats", True),
+    # the editors: a few numbered cards beside a stage
+    ("persona-edit", "/personas?edit=new", True),
+    ("intro-edit", "/intro", True),
+    ("template-edit", "/briefings/template", True),
+    ("style-edit", "/styles?edit=new", True),
+    ("album-edit", "/albums?edit=new", True),
     ("replay", "/show/{finished}", True),   # Now playing on the phone, the studio on desktop
     ("stage", "/show/{live}", True),        # the live stage, waiting for you to tune in
 ]

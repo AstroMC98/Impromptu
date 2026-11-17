@@ -55,28 +55,26 @@ export async function briefingsView(root) {
           Only you can hear it, and it's deleted after two days.</p>
       </div></div>
       <div class="intro-form brief-form">
-        <section class="intro-sec" data-list-sec hidden aria-labelledby="bl-h">
-          <h2 id="bl-h" class="create-h2 first">Ready for you</h2>
+        <section class="intro-sec form-card" data-list-sec hidden aria-labelledby="bl-h">
+          <h2 id="bl-h" class="form-card-h">Ready for you</h2>
           <div data-list></div>
         </section>
-        <section class="intro-sec" aria-labelledby="bt-h">
-          <div class="row brief-h-row"><h2 id="bt-h" class="create-h2 grow">Pick a template</h2>
+        <section class="intro-sec form-card" aria-labelledby="bt-h">
+          <div class="row brief-h-row"><h2 id="bt-h" class="form-card-h grow">Pick a template</h2>
             <button class="btn quiet small-btn" type="button" data-new-template>${icon("plus", 14, 2.6)}New template</button></div>
           <div class="btile-grid" role="radiogroup" aria-label="Template" data-pick></div>
           <div class="row gap wrap brief-pick-acts" data-pick-acts></div>
-        </section>
-        <section class="intro-sec" aria-labelledby="bn-h">
-          <h2 id="bn-h" class="create-h2">How long</h2>
+          <p class="field-label" id="bn-h">How long</p>
           <div data-length></div>
         </section>
-        <section class="intro-sec" aria-labelledby="bw-h">
-          <h2 id="bw-h" class="create-h2">Your watchlist</h2>
+        <section class="intro-sec form-card" aria-labelledby="bw-h">
+          <h2 id="bw-h" class="form-card-h">Your watchlist</h2>
           <p class="muted small">Sites to monitor for new posts, links to watch for changes (a pricing page, a status page, an
             agenda), and searches to follow in the news. Each briefing reports what's new since the last one.</p>
           <div data-watch></div>
         </section>
-        <section class="intro-sec" aria-labelledby="bs-h">
-          <h2 id="bs-h" class="create-h2">Every morning</h2>
+        <section class="intro-sec form-card" aria-labelledby="bs-h">
+          <h2 id="bs-h" class="form-card-h">Every morning</h2>
           <div class="brief-sched" data-schedule></div>
         </section>
         <aside class="intro-side" aria-label="The briefing you'll get">

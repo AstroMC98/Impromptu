@@ -58,21 +58,19 @@ async function editor(root, id) {
         <h1 class="two">${id ? "Edit" : "A new album."}<span class="ask">${id ? start.title : "A set of your pods."}</span></h1>
       </div></div>
       <form class="intro-form" data-form>
-        <section class="intro-sec">
-          <h2 class="create-h2 first">Name it</h2>
+        <section class="intro-sec form-card" aria-labelledby="al-what-h">
+          <h2 id="al-what-h" class="form-card-h"><span class="form-card-n" aria-hidden="true">1</span>What it is</h2>
           <label class="sr-only" for="al-title">Name</label>
           <input id="al-title" class="field intro-name" maxlength="80" required value="${start.title || ""}" placeholder="Bible stories, gossip edition">
           <label class="field-label" for="al-desc">What it's about <span class="faint small">optional</span></label>
           <textarea id="al-desc" class="field area short" maxlength="1000" placeholder="What ties these pods together.">${start.description || ""}</textarea>
+          <p class="field-label" id="al-colour-l">Its colour</p>
+          <div class="swatches" role="radiogroup" aria-labelledby="al-colour-l" data-swatches></div>
         </section>
-        <section class="intro-sec">
-          <h2 class="create-h2">Who can see it</h2>
+        <section class="intro-sec form-card" aria-labelledby="al-vis-h">
+          <h2 id="al-vis-h" class="form-card-h"><span class="form-card-n" aria-hidden="true">2</span>Who can see it</h2>
           <div class="open-grid" role="radiogroup" aria-label="Who can see it" data-vis-list></div>
           <p class="faint small">Pods keep their own sharing: people only see the pods in here they could hear anyway.</p>
-        </section>
-        <section class="intro-sec">
-          <h2 class="create-h2">Its colour</h2>
-          <div class="swatches" role="radiogroup" aria-label="Colour" data-swatches></div>
         </section>
         <aside class="intro-side" aria-label="The album you're making">
           <div class="intro-stage stage pstage" data-stage></div>

@@ -53,7 +53,7 @@
     --r-card: 22px;
     --r-sheet: 28px;
 
-    --bg: #FBFBFD; --bg-2: #EFF0F5; --surface: #FFFFFF; --surface-2: #F5F6F9; --raised: #FFFFFF;
+    --bg: #FBFBFD; --bg-2: #EFF0F5; --surface: #FFFFFF; --surface-2: #F5F6F9; --raised: #FFFFFF; --card-fill: #EFF0F5;
     --fg: #14161D; --fg-2: #535968; --fg-3: #737989; --grey: #8B91A1;
     --line: #E7E8EE; --line-2: #CDD1DB; --pri: #14161D; --on-pri: #FFFFFF;
     --shadow: 0 1px 2px rgba(20, 22, 29, .04), 0 18px 40px -24px rgba(20, 22, 29, .22);
@@ -62,14 +62,14 @@
   }
   @media (prefers-color-scheme: dark) {
     :root:not([data-house="light"]) {
-      --bg: #0D0E12; --bg-2: #1B1D25; --surface: #17191F; --surface-2: #20232B; --raised: #2A2E38;
+      --bg: #0D0E12; --bg-2: #1B1D25; --surface: #17191F; --surface-2: #20232B; --raised: #2A2E38; --card-fill: #252833;
       --fg: #EEEFF3; --fg-2: #A8AEBC; --fg-3: #858B9D; --grey: #7C8294;
       --line: #23262F; --line-2: #3A3E4A; --pri: #F1F3F6; --on-pri: #14161D;
       --shadow: 0 0 0 transparent; --shadow-float: 0 18px 44px -14px rgba(0, 0, 0, .7); --wash: .45;
     }
   }
   :root[data-house="dark"] {
-    --bg: #0D0E12; --bg-2: #1B1D25; --surface: #17191F; --surface-2: #20232B; --raised: #2A2E38;
+    --bg: #0D0E12; --bg-2: #1B1D25; --surface: #17191F; --surface-2: #20232B; --raised: #2A2E38; --card-fill: #252833;
     --fg: #EEEFF3; --fg-2: #A8AEBC; --fg-3: #858B9D; --grey: #7C8294;
     --line: #23262F; --line-2: #3A3E4A; --pri: #F1F3F6; --on-pri: #14161D;
     --shadow: 0 0 0 transparent; --shadow-float: 0 18px 44px -14px rgba(0, 0, 0, .7); --wash: .45;
@@ -715,6 +715,51 @@
   .persona-form .chip[aria-checked="true"] { background: var(--pri); color: var(--on-pri); }
   .persona-form .notes-tools { margin-top: 2px; }
   .intro-page > .back-link { margin-bottom: 4px; }
+
+  /* the editors (persona, intro, briefing template, vibe, album): a few cards, each holding one idea, numbered
+     in the order you fill them, beside the stage. A long list of choices folds behind a pickrow (what you have,
+     play, Change) instead of sitting open on the page. */
+  .form-card { margin-top: 14px; padding: 20px 18px; border-radius: 28px; background: var(--surface); box-shadow: inset 0 0 0 1px var(--line), var(--shadow); }
+  .intro-form > .form-card:first-of-type, .intro-form > .form-card.first { margin-top: 22px; }
+  /* on a card, fields and unpicked tiles use --card-fill (the palette above): in the dark house --bg-2 is too close to --surface */
+  .form-card { --pfill: var(--card-fill, var(--bg-2)); }
+  .form-card :is(.field, .pickrow, .form-card-n, .studio-card, .seg-tabs), .form-card .chips > .chip:not([aria-checked="true"], [aria-pressed="true"]),
+  .form-card :is(.vtile, .open-tile, .radio-card, .btile, .ptile, .section-pick):not([aria-checked="true"], [aria-pressed="true"]), .form-card .mtile:not(.on),
+  .form-card :is(.brief-row, .watch-row) { background: var(--pfill); }
+  .form-card :is(.vtile, .open-tile):not([aria-checked="true"]):hover { background: color-mix(in oklab, var(--pfill) 88%, var(--fg) 8%); }
+  .form-card .studio-card .field { background: var(--surface); }
+  .form-card .mtile-play { background: var(--surface); }
+  .form-card-h { display: flex; align-items: baseline; gap: 10px; margin: 0 0 4px; font: 600 20px/1.15 var(--f-head); letter-spacing: -.025em; }
+  .form-card-h .faint { font: 600 13px/1 var(--f-ui); letter-spacing: 0; }
+  .form-card-n { flex: none; align-self: center; width: 24px; height: 24px; border-radius: 50%; display: grid; place-items: center;
+    background: var(--bg-2); color: var(--fg-2); font: 750 12px/1 var(--f-ui); letter-spacing: 0; }
+  .form-card > .chips { margin: 0; }
+  .form-card .starters .chip { height: 32px; font-size: 13px; }
+  .form-card .starters[hidden] { display: none; }
+
+  .pickrow { display: flex; align-items: center; gap: 14px; padding: 10px 10px 10px 10px; border-radius: 22px; background: var(--bg-2); }
+  .pickrow-play, .pickrow-auto { flex: none; width: 46px; height: 46px; border-radius: 50%; display: grid; place-items: center; background: var(--surface); color: var(--fg); }
+  .pickrow-auto { color: var(--fg-2); }
+  .pickrow-play.on { background: var(--fg); color: var(--bg); }
+  .pickrow-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+  .pickrow-text strong { font: 600 17px/1.2 var(--f-head); letter-spacing: -.02em; overflow-wrap: anywhere; }
+  .pickrow-text span { font-size: 13px; line-height: 1.3; color: var(--fg-2); }
+  .pickrow-change { flex: none; }
+  .pickrow .btn.quiet { background: var(--surface); }
+  .pickrow-panel { display: flex; flex-direction: column; gap: 12px; margin-top: 4px; }
+  .pickrow-panel[hidden] { display: none; }
+  .studio-idle { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding-top: 2px; }
+
+  .trait-grid { display: flex; flex-direction: column; gap: 10px; }
+  .trait { display: flex; flex-direction: column; gap: 6px; }
+  .persona-form .trait .field-label { margin: 0; }
+  .form-card-sub { display: flex; flex-direction: column; gap: 8px; margin-top: 10px; padding-top: 18px; border-top: 1px solid var(--line); }
+  .form-card-sub .muted { margin: 0; }
+  .persona-form .notes-h { display: inline-flex; align-items: center; gap: 6px; margin: 0; font: 600 17px/1.2 var(--f-head); letter-spacing: -.02em; color: var(--fg); }
+  @media (min-width: 600px) {
+    .form-card { padding: 24px 26px; }
+    .trait { display: grid; grid-template-columns: 120px minmax(0, 1fr); align-items: center; gap: 14px; }
+  }
   @media (min-width: 600px) { .ptile-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } .vtile-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
   @media (min-width: 1024px) {
     .personas-page { max-width: 1240px; padding-inline: 48px; }
@@ -754,8 +799,16 @@
   .briefings .intro-go .watch-check { margin: 0; border-radius: 18px; padding: 12px 14px; }
   .brief-note { text-align: center; }
   /* on a phone, Make comes right after the choices; the watchlist and the schedule follow it */
-  .brief-form > section:nth-of-type(n+4) { order: 2; }
+  .brief-form > section:nth-of-type(n+3) { order: 2; }
   .brief-form .intro-go { order: 1; }
+  /* in their cards: the watch box and the schedule sit flat, and "Nothing watched yet" stays with the box above it
+     (the general `.page .card` rule further down would give the box a 34px bottom margin) */
+  .brief-form .form-card .card.watch-add { margin: 0; background: var(--pfill); }
+  .brief-form .form-card .empty { padding: 10px 2px 0; }
+  .brief-form .form-card .watch-list { margin-top: 10px; }
+  .brief-form .form-card .brief-sched { padding: 0; background: none; }
+  .brief-form .form-card .brief-sched > .switch-row:first-child { margin-top: 0; padding-top: 0; border-top: 0; }
+  .brief-form .form-card .brief-sched :is(.field, .chip:not([aria-pressed="true"])) { background: var(--pfill); }
   .brief-form .brief-sched { display: flex; flex-direction: column; gap: 10px; padding: 14px 16px; border-radius: 24px; background: var(--bg-2); }
   .brief-form .brief-sched .field { background: var(--surface); }
   .brief-form .brief-sched .chip { background: var(--surface); }

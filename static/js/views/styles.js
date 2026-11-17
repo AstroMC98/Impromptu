@@ -182,22 +182,19 @@ async function editor(root, { id, from }) {
         <h1 class="two">${title[0]}<span class="ask">${title[1]}</span></h1>
       </div></div>
       <form class="intro-form" data-form>
-        <section class="intro-sec">
-          <h2 class="create-h2 first">Name it</h2>
+        <section class="intro-sec form-card" aria-labelledby="st-what-h">
+          <h2 id="st-what-h" class="form-card-h"><span class="form-card-n" aria-hidden="true">1</span>What it is</h2>
           <label class="sr-only" for="st-name">Name</label>
           <input id="st-name" class="field intro-name" maxlength="40" required placeholder="Cozy science" value="${start.name || ""}">
-        </section>
-        <section class="intro-sec">
-          <h2 class="create-h2">How it should sound</h2>
-          <label class="sr-only" for="st-prompt">How it should sound</label>
+          <label class="field-label" for="st-prompt">How it should sound</label>
           <textarea id="st-prompt" class="field area" maxlength="2000" required
             placeholder="Warm and nerdy, like two friends explaining science over tea. Lots of analogies, no jargon.">${start.prompt || ""}</textarea>
-          <div class="chips" aria-label="Ways to start">
+          <div class="chips starters" aria-label="Ways to start">
             ${STARTERS.map((s) => html`<button class="chip" type="button" data-starter="${s}">${s}</button>`)}
           </div>
         </section>
-        <section class="intro-sec">
-          <h2 class="create-h2">Its colour</h2>
+        <section class="intro-sec form-card" aria-labelledby="st-colour-h">
+          <h2 id="st-colour-h" class="form-card-h"><span class="form-card-n" aria-hidden="true">2</span>Its colour</h2>
           <p class="muted small">It lights the stage and paints the cover of pods made with it.</p>
           <div class="swatches" role="radiogroup" aria-label="Colour" data-swatches></div>
         </section>
@@ -221,6 +218,7 @@ async function editor(root, { id, from }) {
   const renderStage = () => {
     applyAccent($("[data-stage]"), accent);
     setHtml($("[data-stage]"), onStage(read(), "Your style"));
+    $(".starters").hidden = Boolean($("#st-prompt").value.trim());   // a starter replaces the text, so only offer them on an empty one
   };
 
   el.addEventListener("input", renderStage);

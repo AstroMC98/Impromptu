@@ -75,36 +75,29 @@ export async function briefingTemplateView(root, { url }) {
         <h1 class="two">${title[0]}<span class="ask">${title[1]}</span></h1>
       </div></div>
       <form class="intro-form" data-form>
-        <section class="intro-sec">
-          <h2 class="create-h2 first">Name it</h2>
+        <section class="intro-sec form-card" aria-labelledby="bt-who-h">
+          <h2 id="bt-who-h" class="form-card-h"><span class="form-card-n" aria-hidden="true">1</span>Name and hosts</h2>
           <label class="sr-only" for="bt-name">Name</label>
           <input id="bt-name" class="field intro-name" maxlength="40" required placeholder="My commute"
             value="${id ? t.name : src ? `${src.name} (mine)`.slice(0, 40) : ""}">
+          <p class="field-label" id="bt-hosts-l">Who hosts it</p>
+          <div class="ptile-grid host-tiles" role="group" aria-labelledby="bt-hosts-l" data-hosts></div>
         </section>
-        <section class="intro-sec">
-          <h2 class="create-h2">Who hosts it</h2>
-          <div class="ptile-grid host-tiles" data-hosts></div>
-        </section>
-        <section class="intro-sec">
-          <h2 class="create-h2">Its style</h2>
+        <section class="intro-sec form-card" aria-labelledby="bt-style-h">
+          <h2 id="bt-style-h" class="form-card-h"><span class="form-card-n" aria-hidden="true">2</span>How it sounds</h2>
           <div class="vibes" role="group" aria-label="Styles" data-vibes></div>
           <label class="sr-only" for="bt-style-text">Describe your own style</label>
           <input id="bt-style-text" class="field pill-field" maxlength="2000" placeholder="Or describe your own: calm and clear, like a friend reading you the news over coffee"
             value="${state.style.kind === "own" ? t.style : ""}">
         </section>
-        <section class="intro-sec">
-          <h2 class="create-h2">Topics you care about <span class="faint">optional</span></h2>
-          <label class="sr-only" for="bt-topics">Topics you care about</label>
-          <textarea id="bt-topics" class="field area short" maxlength="1000" placeholder="Trail running, Spanish, the Seattle food scene, climate tech">${t.topics || ""}</textarea>
-        </section>
-        <section class="intro-sec">
-          <h2 class="create-h2">What's in it</h2>
+        <section class="intro-sec form-card" aria-labelledby="bt-in-h">
+          <h2 id="bt-in-h" class="form-card-h"><span class="form-card-n" aria-hidden="true">3</span>What's in it</h2>
           <div class="section-picks" data-sections></div>
           <div class="col gap" data-custom></div>
-        </section>
-        <section class="intro-sec">
-          <h2 class="create-h2">Usual length</h2>
-          <div class="chips" role="group" aria-label="Usual length" data-lengths></div>
+          <p class="field-label" id="bt-len-l">Usual length</p>
+          <div class="chips" role="group" aria-labelledby="bt-len-l" data-lengths></div>
+          <label class="field-label" for="bt-topics">Topics you care about <span class="faint small">optional</span></label>
+          <textarea id="bt-topics" class="field area short" maxlength="1000" placeholder="Trail running, Spanish, the Seattle food scene, climate tech">${t.topics || ""}</textarea>
         </section>
         <aside class="intro-side" aria-label="The briefing you're making">
           <div class="intro-stage stage bstage" data-stage></div>
