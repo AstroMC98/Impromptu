@@ -242,12 +242,14 @@ class Gemini:
         return await self._json_call(system=system, user=user, schema=schema, thinking=thinking, label="segment")
 
     async def plan_show(self, req: ShowRequest, source: str) -> ShowPlan:
+        opener = bool(prompts.opener_rule(req))      # the creator's own first line (ShowRequest.creator)
         data = await self._json_call(
             system=prompts.planner_system(req, source, self.settings.research_max_beats),
             user=prompts.planner_input(req),
-            schema=prompts.plan_schema(len(req.hosts), research=req.research),
+            schema=prompts.plan_schema(len(req.hosts), research=req.research, opener=opener),
             label="plan",
         )
+        said = str(data.pop("opener", "") or "").strip() if isinstance(data, dict) else ""
         try:
             plan = ShowPlan.model_validate(data)
         except ValidationError as exc:
@@ -256,6 +258,8 @@ class Gemini:
         plan.hosts = _reconcile_hosts(req, plan.hosts)
         plan.cold_open = _cast_cold_open(plan.cold_open, planned_names, plan.hosts)
         plan.reactions = _cast_reactions(plan.reactions, planned_names, plan.hosts)
+        if opener and said and req.creator:
+            plan.opener = Line(speaker=creator_speaker(req.creator.name, plan.hosts), text=" ".join(said.split())[:400])
         normalize_minutes(plan, req.minutes)
         return plan
 
@@ -856,11 +860,31 @@ def _reconcile_hosts(req: ShowRequest, planned: list[Host]) -> list[Host]:
         hosts.append(Host(
             name=name, persona=persona, voice=voice, fallback=fallback, gender=gender,
             likes=wanted.likes.strip(), specialties=wanted.specialties.strip(), skills=wanted.skills.strip(),
+            own_voice=wanted.own_voice and is_custom_voice(voice),
         ))
 
     if len(hosts) == 2 and hosts[0].name.casefold() == hosts[1].name.casefold():
         hosts[1].name += " 2"
     return hosts
+
+
+def creator_speaker(name: str, hosts: list[Host]) -> str:
+    """The name the creator's opener is said under. A host who is the creator in their own
+    voice says it as themselves; otherwise a name no host has, so speech never mixes them up."""
+    own = next((h for h in hosts if h.own_voice), None)
+    if own:
+        return own.name
+    taken = {h.name.casefold() for h in hosts}
+    name = name.strip() or "The creator"
+    return name if name.casefold() not in taken else f"{name} (creator)"
+
+
+def creator_host(req: ShowRequest, plan: ShowPlan) -> Host | None:
+    """The creator as a speaker the speech step knows (never a host the writers cast)."""
+    c, line = req.creator, plan.opener
+    if not c or not line or any(h.own_voice and h.name == line.speaker for h in plan.hosts):
+        return None
+    return Host(name=line.speaker, persona="", voice=c.voice, fallback=c.fallback, gender=c.gender, own_voice=True)
 
 
 def _cast_cold_open(lines: list[Line], planned: list[str], hosts: list[Host]) -> list[Line]:

@@ -246,3 +246,12 @@
   }
   @media (prefers-reduced-motion: reduce) { .sent-tok { transition: none; } }
 }
+
+/* The label on a pod in someone's own voice (components.ownVoiceNote): the pod page, the
+   player, and Explore's card and panel. Quiet, but always there. */
+@layer dusk {
+  .own-voice-note { display: flex; align-items: flex-start; gap: 6px; margin: 6px 0 0; font-size: 13px; line-height: 1.4; color: var(--fg-3); }
+  .own-voice-note[hidden] { display: none; }
+  .own-voice-note svg { flex: none; margin-top: 2px; }
+  .xcard .own-voice-note { color: inherit; opacity: .8; font-size: 12.5px; }
+}

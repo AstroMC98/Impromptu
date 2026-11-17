@@ -92,6 +92,13 @@ export function bindPersonaForm(form, prefix = "p", { where = "pod" } = {}) {
       value: voice.value, gender: gender.value, where,
       onPick: (v) => {
         voice.value = v;
+        // Your own voice casts you: your name and "the creator" persona, unless you've written your own
+        if (session.customVoices.mine.some((x) => x.id === v && x.kind === "own")) {
+          const name = form.querySelector(`#${prefix}-name`);
+          const persona = form.querySelector(`#${prefix}-persona`);
+          if (name && !name.value.trim()) name.value = (session.me?.name || "").split(" ")[0];
+          if (persona && !persona.value.trim()) persona.value = "The creator, speaking for themselves.";
+        }
         const g = session.voiceGender(v);
         if (g && gender.value !== g) gender.value = g;
         form._voiceShelf.set({ value: v, gender: gender.value });

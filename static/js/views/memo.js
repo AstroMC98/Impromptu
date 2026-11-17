@@ -23,7 +23,7 @@ import { appHeader, bindHeader, templateCard } from "./library.js";
 const LENGTHS = [5, 10, 15];
 const PANEL_TITLE = {
   min: "How long?", format: "Format", music: "Theme music", review: "Before it's recorded", lang: "Language",
-  vis: "Who can listen?", more: "Intro, album, tags and credit",
+  vis: "Who can listen?", more: "Intro, album, tags and credit", voice: "Who opens it",
 };
 const AUDIO_EXT = /\.(m4a|mp3|wav|webm|ogg|oga|opus|flac|aac|aiff?)$/i;
 
@@ -33,7 +33,9 @@ export async function memoView(root) {
     return null;
   }
   await session.refresh();
-  await loadVoices();
+  const voices = await loadVoices();
+  // your own voice (/you/voice), if you have one and it's switched on: it can open the episode
+  const ownVoice = session.options?.voice_cloning ? voices.mine.find((v) => v.kind === "own" && !v.missing) : null;
   const saved = local.get("gp_memo", {});
   const limits = session.options.memo || { max_mb: 14, max_seconds: 600 };
   const state = {
@@ -47,6 +49,7 @@ export async function memoView(root) {
     sharedWith: [],
     albums: [],
     useIntro: true,
+    ownOpen: Boolean(ownVoice && saved.ownOpen),   // you say the first line, in your own voice
     sending: false,
     like: "",            // what the sentence was made like: "last" | "setup:<id>" | ""
     likeCfg: "",         // that setup as it was brought in, to tell when it has been edited
@@ -85,6 +88,14 @@ export async function memoView(root) {
             <span class="radio-text"><span class="radio-title">${icon("note", 16)} Review the outline first</span>
               <span class="radio-desc">See what was heard, what the research found and the plan, and change it, before it's recorded.
                 Credits are used when you press Produce.</span></span>
+          </button>
+        </section>
+        <section class="set-panel" data-panel="voice">
+          <button type="button" role="switch" class="radio-card research-card" data-own-open aria-checked="false">
+            <span class="radio-dot" aria-hidden="true"></span>
+            <span class="radio-text"><span class="radio-title">${icon("mic", 16)} Open in my voice</span>
+              <span class="radio-desc">You say the first line, in your own voice: why you made this episode, from what you said in the memo.
+                Then the hosts take over. The episode says it uses an AI copy of your voice.</span></span>
           </button>
         </section>
         <section class="set-panel" data-panel="vis">
@@ -260,7 +271,7 @@ export async function memoView(root) {
   /** What to make of a memo, as /api/memosetups keeps it. */
   const config = () => ({
     minutes: state.minutes, music: state.music, template: state.template || "", review: state.review,
-    language: lang.value || "", visibility: state.visibility,
+    language: lang.value || "", visibility: state.visibility, open_in_my_voice: state.ownOpen,
   });
   let lastTime = "";
   const applyConfig = (c) => {
@@ -269,6 +280,7 @@ export async function memoView(root) {
     state.template = c.template && session.template(c.template) ? c.template : null;
     state.review = Boolean(c.review);
     state.visibility = c.visibility || "private";
+    state.ownOpen = Boolean(ownVoice && c.open_in_my_voice);
     lang.set(c.language || "");
     renderFormats();
     renderReview();
@@ -310,7 +322,8 @@ export async function memoView(root) {
         <span class="pstage-facts">${state.memo ? `${state.memo.seconds ? `${fmtTime(state.memo.seconds)} of you talking` : state.memo.name}` : "Record it here, or upload one"}</span></div>
       <p class="sentence">A ${tok("min", `${state.minutes}-minute`)} episode in ${tok("lang", lang.value || "the memo's language")},
         in ${tok("format", t ? `the ${t.label} format` : "a format picked from what you said")}, with ${tok("music", music)}.
-        ${tok("review", state.review ? "You check the outline first" : "It's recorded straight through")} and ${tok("vis", heard)} can listen.</p>`);
+        ${tok("review", state.review ? "You check the outline first" : "It's recorded straight through")} and ${tok("vis", heard)} can listen.${
+          ownVoice ? html` ${tok("voice", state.ownOpen ? "You open it, in your own voice" : "The hosts open it")}.` : ""}</p>`);
   };
 
   // A word's control, in a sheet: the page's own panel, lifted in and put back.
@@ -347,7 +360,7 @@ export async function memoView(root) {
       <form class="stack" data-keep>
         <label class="field-label" for="setup-name">Keep what's on screen as</label>
         <input id="setup-name" class="field" maxlength="40" required placeholder="Walk-and-talk, short">
-        <p class="faint small">It keeps the length, format, music, whether you review the outline, the language and who can listen. The memo stays out.</p>
+        <p class="faint small">It keeps the length, format, music, whether you review the outline, the language, who can listen${ownVoice ? " and who opens it" : ""}. The memo stays out.</p>
         <p class="error" role="alert" data-error></p>
         <button class="btn white big block" type="submit">Keep setup</button>
       </form>
@@ -419,7 +432,10 @@ export async function memoView(root) {
     </button>
     ${(session.options.templates || []).map((t) => templateCard(t, { selected: state.template === t.id }))}`);
   const renderIntro = () => setHtml($("[data-intro]"), introRow(data.intro, state.useIntro));
-  const renderReview = () => $("[data-review]").setAttribute("aria-checked", String(state.review));
+  const renderReview = () => {
+    $("[data-review]").setAttribute("aria-checked", String(state.review));
+    $("[data-own-open]")?.setAttribute("aria-checked", String(state.ownOpen));
+  };
   const renderVisibility = () => {
     setHtml($("[data-visibility]"), visibilityCards(state.visibility));
     setHtml($("[data-share-with]"), shareWith(state.visibility, data.connections, state.sharedWith));
@@ -473,6 +489,10 @@ export async function memoView(root) {
       state.review = !state.review;
       renderReview();
       renderCost();
+    } else if (t.closest("[data-own-open]")) {
+      state.ownOpen = !state.ownOpen;
+      renderReview();
+      renderStage();
     } else if (t.closest("[data-vis]")) {
       state.visibility = t.closest("[data-vis]").dataset.vis;
       renderVisibility();
@@ -525,13 +545,13 @@ export async function memoView(root) {
     fd.append("audio", state.memo.blob, state.memo.name);
     fd.append("options", JSON.stringify({
       minutes: state.minutes, review: state.review, music: state.music, template: state.template,
-      use_show_intro: state.useIntro, visibility: state.visibility,
+      use_show_intro: state.useIntro, visibility: state.visibility, open_in_my_voice: Boolean(ownVoice && state.ownOpen),
       shared_with: state.visibility === "private" ? state.sharedWith : [], album_ids: state.albums,
       tags: $("#memo-tags").value.split(",").map((x) => x.trim()).filter(Boolean),
       credit_as: $("#memo-credit").value.trim(), language: lang.value,
       client_duration_s: Number.isFinite(state.memo.seconds) && state.memo.seconds > 0 ? Math.round(state.memo.seconds) : null,
     }));
-    local.set("gp_memo", { minutes: state.minutes, review: state.review, visibility: state.visibility });
+    local.set("gp_memo", { minutes: state.minutes, review: state.review, visibility: state.visibility, ownOpen: state.ownOpen });
     try {
       const res = await api.createMemo(fd);
       session.refresh();

@@ -166,10 +166,11 @@ export async function yourVoiceView(root) {
         <p class="vv-ready">${icon("check", 18, 2.6)} Your voice is ready.</p>
         <h2 class="create-h2">Use it</h2>
         <div class="ptile-grid">
-          <a class="ptile" href="/new" data-link><span class="ptile-text"><strong>As a host</strong><span class="ptile-say">Pick “Your voice” in the host picker, on the Yours shelf.</span></span></a>
-          <div class="ptile" aria-disabled="true"><span class="ptile-text"><strong>To open a voice memo episode</strong><span class="ptile-say">Your voice says the first lines, then the hosts take over. Coming next.</span></span></div>
-          <div class="ptile" aria-disabled="true"><span class="ptile-text"><strong>In your show intro</strong><span class="ptile-say">Your voice says the welcome. Coming next.</span></span></div>
+          <a class="ptile" href="/new" data-link><span class="ptile-text"><strong>As a host</strong><span class="ptile-say">Pick “Your voice” in the host picker, on the Yours shelf. The hosts give you opinions and reactions, never facts about your life the topic didn’t.</span></span></a>
+          <a class="ptile" href="/memo" data-link><span class="ptile-text"><strong>To open a voice memo episode</strong><span class="ptile-say">Turn on “Open in my voice”: you say why you made it, then the hosts take over.</span></span></a>
+          <a class="ptile" href="/intro" data-link><span class="ptile-text"><strong>In your show intro</strong><span class="ptile-say">Turn on “Say the welcome in my voice”: you welcome listeners to your show, then the hosts start.</span></span></a>
         </div>
+        <p class="faint small">Pods with your voice in them say so: “Some of this episode is spoken with an AI copy of ${session.me?.name || "your"}’s voice.” Calls with a co-host use a studio voice instead.</p>
         ${err}
         <button class="btn link danger-text vv-delete" type="button" data-delete="${v?.id || ""}">Delete my voice</button>`;
     }

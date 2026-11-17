@@ -2,7 +2,7 @@
 // left, the 16:9 live player in the middle, call-ins / context / rundown on the right.
 import {
   callins, callinsKey, captions, captionsKey, captionTick, chapterBar, chapterBarKey, chapterLabel, chapters, chaptersKey,
-  contextKey, contextList, detourCue, hostChipsKey, hostOrbs, material, lineNews, liveBadge, liveBadgeKey, showNotes,
+  contextKey, contextList, detourCue, hostChipsKey, hostOrbs, material, lineNews, liveBadge, liveBadgeKey, ownVoiceNote, showNotes,
 } from "../components.js";
 import { odometer, reduced } from "../motion.js";
 import { html, renderSpoken, setHtml } from "../html.js";
@@ -79,6 +79,7 @@ export function mountStudio(root, ctl) {
         <div class="creator-bar" data-r="creator"></div>
         <section class="card about" aria-label="About this episode">
           <p class="about-text" data-r="about"></p>
+          <p class="own-voice-note" data-r="ownvoice" hidden></p>
           <div class="col gap-s">
             <h3>Chapters</h3>
             <ol class="chapter-cards" data-r="chaptercards"></ol>
@@ -203,6 +204,9 @@ export function mountStudio(root, ctl) {
     onEvent(e) {
       r.set("title", s.show.title, () => s.show.title || "Getting the studio ready");
       r.set("about", `${s.show.about}|${s.show.tagline}`, () => s.show.about || s.show.tagline || "");
+      const own = ownVoiceNote(s.show);
+      r.el("ownvoice").hidden = !own;
+      r.set("ownvoice", own, () => html`${icon("mic", 14, 2.2)}<span>${own}</span>`);
       const notes = showNotes(s);
       el.querySelector("[data-notes]").hidden = !notes;
       r.set("notes", String(notes), () => notes);

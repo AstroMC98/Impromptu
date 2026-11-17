@@ -58,7 +58,7 @@ host gets a female voice and a male host a male voice. Hosts need different voic
 {voice_catalog}
 - `cold_open` is the episode's intro, voiced the moment this plan is ready: the first \
 3 to 5 lines, about 110 words in all, spoken by the hosts by name in the STYLE. Open \
-on the hook, then welcome the listeners{show_name}, let each host introduce themselves \
+on the hook, then {welcome}, let each host introduce themselves \
 in a phrase, and say what the episode will cover.{intro_line} Keep it brisk; the \
 writers carry on straight after it. Write for the ear: natural speech with \
 contractions, no stage directions, markdown or emojis, each line under about 40 \
@@ -72,7 +72,7 @@ are voiced ahead of time and can land anywhere, straight after a host is cut off
 mid-thought, so each one has to make sense with no context: it acknowledges the producer
 ("Oh, hang on.", "Sure, let's dig in.", "Okay, changing course.") and says nothing about
 the topic.
-- Write everything in {language}.{variety}{research}
+{opener}- Write everything in {language}.{variety}{research}
 {direction}{conversation}{playbook}{stance}
 STYLE:
 {style}"""
@@ -376,10 +376,54 @@ def _host_count(n: int) -> str:
     return "two hosts" if n == 2 else "one host"
 
 
+# The creator's own line before the cold open (ShowRequest.creator), by what it does.
+OPENER_DOES = {
+    ("welcome",): 'They welcome the listeners to "{show}"{line} and hand over to the hosts.',
+    ("memo",): ("From the voice memo, they say in their own words what got them thinking about this and "
+                "why they wanted this episode, then hand over to the hosts. For example: \"Hi, it's Sam. "
+                "I've been wondering why run clubs are suddenly everywhere.\""),
+    ("memo", "welcome"): ('They welcome the listeners to "{show}"{line}, then say in a sentence, from the voice '
+                          "memo, what got them thinking about this, and hand over to the hosts."),
+}
+
+
+def opener_rule(req: ShowRequest) -> str:
+    """The planner's rule for the creator's own first line, or nothing (then there is no opener)."""
+    c = req.creator
+    if not c:
+        return ""
+    opens = tuple(sorted(o for o in c.opens if o != "welcome" or req.show_name.strip()))
+    if not opens:                    # a welcome with no show to welcome listeners to
+        return ""
+    line = f', saying the show\'s intro line word for word: "{req.intro_line.strip()}"' if req.intro_line.strip() else ""
+    does = OPENER_DOES[opens].format(show=req.show_name.strip(), line=line)
+    return (f"- `opener` is one line said before the cold open by {c.name}, the show's creator, in their own "
+            f"voice and in the first person. {does} At most 40 words, plain and warm, no vocal sounds, and only "
+            f"what the SOURCE says about {c.name}: no made-up details of their life. {c.name} isn't a host and "
+            "doesn't speak again.\n")
+
+
+def _creator_welcomes(req: ShowRequest) -> bool:
+    return bool(req.creator and "welcome" in req.creator.opens and req.show_name.strip())
+
+
+def own_voice_rule(name: str) -> str:
+    """For a host who is the creator speaking for themselves, in a copy of their own voice:
+    opinions and reactions are fair game; facts about their life are only what the source
+    gives, because listeners will take anything said in that voice as the creator's own."""
+    return (f"{name} is the show's creator, speaking for themselves in a copy of their own voice. Give {name} "
+            "opinions, questions and reactions about the topic, in character. Never give them facts about their "
+            "own private life, work, family, health or past that the SOURCE doesn't give, and never an anecdote "
+            f"of something they did, saw or felt beyond what the SOURCE says: don't embellish one either. If a line "
+            f"would need one, {name} keeps it general.")
+
+
 def planner_system(req: ShowRequest, source: str, research_beats: int = 0) -> str:
     rules = []
     for i, h in enumerate(req.hosts, start=1):
         name = f'named "{h.name.strip()}"' if h.name.strip() else "name them to fit the style"
+        if h.own_voice:
+            name += ", the show's creator speaking for themselves: keep the name"
         if h.voice in VOICES:
             voice = f'{VOICE_GENDER[h.voice]}, voice must be "{h.voice}"'
         else:
@@ -389,9 +433,12 @@ def planner_system(req: ShowRequest, source: str, research_beats: int = 0) -> st
     beats = "4 to 5" if req.minutes <= 5 else "4 to 6" if req.minutes <= 10 else "5 to 7"
     return source_block(source) + PLANNER_SYSTEM.format(
         intro=PLANNER_INTRO[req.mode].format(host_count=_host_count(len(req.hosts))),
-        show_name=f' to "{req.show_name.strip()}"' if req.show_name.strip() else "",
+        welcome=(f"pick up from {req.creator.name}'s welcome (they have just welcomed the listeners; "
+                 "don't welcome them again)" if _creator_welcomes(req) else
+                 "welcome the listeners" + (f' to "{req.show_name.strip()}"' if req.show_name.strip() else "")),
         intro_line=(f' Work in the show\'s own intro line, keeping its words: "{req.intro_line.strip()}".'
-                    if req.intro_line.strip() else "") + intro_opening(req.intro_style),
+                    if req.intro_line.strip() and not _creator_welcomes(req) else "") + intro_opening(req.intro_style),
+        opener=opener_rule(req),
         direction=_direction(req),
         conversation=craft.conversation_block(len(req.hosts)),
         # on the same bullet as the language, as one paragraph
@@ -401,7 +448,9 @@ def planner_system(req: ShowRequest, source: str, research_beats: int = 0) -> st
         research=PLANNER_RESEARCH.format(n=research_beats) if req.research and research_beats else "",
         beat_range=beats,
         minutes=req.minutes,
-        host_rules="; ".join(rules) + ".",
+        # the creator in their own voice: the cold open is held to the writers' rule too
+        host_rules="; ".join(rules) + "." + "".join(f" {own_voice_rule(h.name.strip() or 'That host')}"
+                                                   for h in req.hosts if h.own_voice),
         voice_catalog="\n".join(f"  {k}, {VOICE_GENDER[k]}: {v}" for k, v in VOICES.items()),
         tags=" ".join(VOCAL_TAGS),
         language=req.language,
@@ -437,6 +486,8 @@ def _host_block(h: Host, wanted: HostRequest | None) -> str:
     the notes only they know. Notes stay with this host: they bring them up when it
     fits, and the other host is hearing them for the first time."""
     line = f"- {h.name} ({h.gender or 'host'}): {h.persona}{_traits(h)}"
+    if h.own_voice:
+        line += f"\n  {own_voice_rule(h.name)}"
     notes = wanted.context.strip() if wanted else ""
     if notes:
         line += (f"\n  {h.name}'s own notes. Only {h.name} knows these; {h.name} draws on them when they fit "
@@ -493,7 +544,7 @@ def writer_system(
         language=req.language,
         style=style,
         hosts="\n".join(_host_block(h, req.hosts[i] if i < len(req.hosts) else None)
-                         for i, h in enumerate(plan.hosts)),
+                         for i, h in enumerate(plan.hosts)) + _creator_note(req, plan),
         beats="\n".join(f"{i}. {b.title}: {b.notes}" for i, b in enumerate(plan.beats, 1)),
         added_context=format_context(context),
         # The style in force, not the one the pod started with: a restyle drops the playbook.
@@ -501,6 +552,16 @@ def writer_system(
         stance=craft.stance_block(req.stance, req.cite),
         tags=" ".join(VOCAL_TAGS),
     ) + hard_rules(req.hard_rules)
+
+
+def _creator_note(req: ShowRequest, plan: ShowPlan) -> str:
+    """Under HOSTS: the creator said the first line, in their own voice, and won't speak again."""
+    c = req.creator
+    if not c or any(h.own_voice for h in plan.hosts):
+        return ""
+    welcomed = " They welcomed the listeners, so the hosts don't welcome them again." if _creator_welcomes(req) else ""
+    return (f"\n(The episode opens with one line from {c.name}, the show's creator, in their own voice.{welcomed} "
+            f"{c.name} isn't a host: never write lines for them.)")
 
 
 def _brief(b: ContextBrief) -> str:
@@ -776,8 +837,11 @@ def news_schema() -> dict:
     }
 
 
-def plan_schema(host_count: int, research: bool = False) -> dict:
+def plan_schema(host_count: int, research: bool = False, opener: bool = False) -> dict:
     schema = _plan_schema(host_count)
+    if opener:          # the creator's own first line (ShowRequest.creator), written last
+        schema["properties"]["opener"] = {"type": "string", "description": "The creator's own first line."}
+        schema["required"].append("opener")
     if research:
         schema["properties"]["beats"]["items"]["properties"]["research"] = {
             "type": "string", "description": "A Google search for what the source lacks here, or empty."}

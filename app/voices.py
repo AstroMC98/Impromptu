@@ -29,10 +29,11 @@ import wave
 from pathlib import Path
 from typing import TYPE_CHECKING, Iterable
 
+from . import config
 from . import house as house_voices
 from .catalog import VOICE_GENDER, VOICES, is_custom_voice, pick_voice
 from .config import Settings
-from .models import HostRequest
+from .models import CreatorVoice, HostRequest
 
 if TYPE_CHECKING:
     from .llm import Gemini
@@ -76,22 +77,66 @@ async def house(store) -> list[dict]:
     return house_voices.records() + await store.list_items(HOUSE, KIND)
 
 
-async def check_hosts(store, uid: str | None, hosts: Iterable[HostRequest]) -> None:
+def _cloning() -> bool:
+    return bool(config.settings.voice_cloning)
+
+
+async def check_hosts(store, uid: str | None, hosts: Iterable[HostRequest], *, lenient: bool = False) -> None:
     """Every custom voice in `hosts` must be the user's own or a house voice. Fills in each one's
-    gender and stock stand-in from the record (in place), so nothing downstream guesses."""
+    gender, stock stand-in and own_voice from the record (in place), so nothing downstream
+    guesses. Your own voice only while VOICE_CLONING is on.
+
+    lenient (a draft started later): a voice that's no longer yours to use (deleted since) is
+    swapped for the stand-in it was saved with, instead of refusing the pod."""
     for h in hosts:
+        h.own_voice = False                         # only ever the record's say
         if not is_custom_voice(h.voice):
             if h.voice.startswith("voice_"):
                 raise VoiceError("That voice ID isn't one we know.")
             continue
         rec = await find(store, uid, h.voice)
+        if rec is not None and rec.get("kind") == "own" and not _cloning():
+            rec = None
         if rec is None:
+            if lenient:
+                h.voice = h.fallback if h.fallback in VOICES else pick_voice(h.gender or "female")
+                continue
             raise VoiceError(f"{h.name or 'A host'} has a voice that isn't yours. Pick one of your voices or a studio voice.",
                              status=403)
+        h.own_voice = rec.get("kind") == "own"
         h.gender = rec.get("gender") or h.gender
         h.fallback = rec.get("fallback") if rec.get("fallback") in VOICES else pick_voice(h.gender or "female")
         if rec.get("missing"):          # Google no longer has it: speak with the stand-in from the start
             h.voice = h.fallback
+
+
+async def own_voice(store, uid: str | None) -> dict | None:
+    """`uid`'s own voice, if they have one Google still keeps and VOICE_CLONING is on."""
+    if not uid or not _cloning():
+        return None
+    return next((v for v in await store.list_items(uid, KIND)
+                 if v.get("kind") == "own" and not v.get("missing")), None)
+
+
+async def creator_for(store, uid: str, name: str, opens: Iterable[str]) -> CreatorVoice | None:
+    """The creator opening the episode in their own voice, for whichever of "welcome" (their
+    show intro asks for it) and "memo" (a voice memo opened in their voice) apply; None when
+    neither does or they have no own voice."""
+    opens = [o for o in dict.fromkeys(opens) if o in ("welcome", "memo")]
+    rec = await own_voice(store, uid) if opens else None
+    if rec is None:
+        return None
+    gender = rec.get("gender") if rec.get("gender") in ("female", "male") else ""
+    return CreatorVoice(name=(name.strip() or "the creator")[:60], voice=rec["id"],
+                        fallback=rec.get("fallback") or pick_voice(gender or "female"), gender=gender, opens=opens)
+
+
+def label(hosts: Iterable, creator, name: str) -> dict | None:
+    """What a pod records when someone's own voice speaks in it: {"name": <whose>}. The pod
+    page, the player and the Explore card say so. hosts: HostRequests or dicts."""
+    spoken = bool(creator) or any(
+        (h.get("own_voice") if isinstance(h, dict) else getattr(h, "own_voice", False)) for h in hosts)
+    return {"name": (name.strip() or "the creator")[:60]} if spoken else None
 
 
 async def check_voice(store, uid: str, voice: str) -> dict | None:
@@ -350,6 +395,71 @@ async def delete(store, gemini: Gemini, uid: str, voice_id: str) -> None:
             raise VoiceError("Couldn't delete that voice just now. Try again in a minute.", status=502) from exc
     await store.delete_item(uid, KIND, voice_id)
     log.info("deleted voice %s of %s", voice_id, uid)
+
+
+async def forget(store, uid: str, rec: dict) -> dict:
+    """After deleting one of `uid`'s voices: everything of theirs that used it goes back to the
+    voice's stock stand-in, and nothing opens in a voice that's gone. Pods already made keep
+    their audio. Returns how many of each it changed."""
+    voice_id = rec.get("id", "")
+    stand_in = rec.get("fallback") if rec.get("fallback") in VOICES else "auto"
+    now = time.time()
+    changed: dict[str, int] = {}
+
+    def count(kind: str) -> None:
+        changed[kind] = changed.get(kind, 0) + 1
+
+    def swap(h) -> bool:
+        if isinstance(h, dict) and h.get("voice") == voice_id:
+            h.update(voice=stand_in, own_voice=False)
+            return True
+        return False
+
+    for p in await store.list_items(uid, "personas"):
+        if p.get("voice") == voice_id:
+            await store.put_item(uid, "personas", {**p, "voice": stand_in, "updated_at": now})
+            count("personas")
+    for kind in ("setups", "callsetups", "briefing_templates"):
+        for item in await store.list_items(uid, kind):
+            item = dict(item)
+            hosts = [dict(h) for h in item.get("hosts") or []]
+            host = dict(item["host"]) if isinstance(item.get("host"), dict) else None
+            hit = [swap(h) for h in hosts]
+            if host is not None:
+                hit.append(swap(host))
+                item["host"] = host
+            if any(hit):
+                if "hosts" in item:
+                    item["hosts"] = hosts
+                await store.put_item(uid, kind, {**item, "updated_at": now})
+                count(kind)
+    if rec.get("kind") == "own":
+        for item in await store.list_items(uid, "memosetups"):
+            if item.get("open_in_my_voice"):
+                await store.put_item(uid, "memosetups", {**item, "open_in_my_voice": False, "updated_at": now})
+                count("memosetups")
+        intro = (await store.get_user(uid) or {}).get("show_intro")
+        if intro and intro.get("own_welcome"):
+            await store.update_user(uid, {"show_intro": {**intro, "own_welcome": False, "updated_at": now}})
+            count("intro")
+    # drafts start later (main.start_draft checks them leniently too): saved without the voice
+    for doc in await store.list_shows(owner_uid=uid, limit=1_000):
+        if doc.get("status") != "draft":
+            continue
+        req = dict(doc.get("request") or {})
+        hosts = [dict(h) for h in req.get("hosts") or []]
+        creator_gone = (req.get("creator") or {}).get("voice") == voice_id
+        if any([swap(h) for h in hosts]) or creator_gone:
+            req.update(hosts=hosts, creator=None if creator_gone else req.get("creator"))
+            await store.update_show(doc["id"], {
+                "request": req,
+                "hosts": [{k: h.get(k) for k in ("name", "persona", "voice", "gender")} for h in hosts],
+                "own_voice": label(hosts, req.get("creator"), doc.get("owner_name", "")),
+            })
+            count("drafts")
+    if changed:
+        log.info("voice %s of %s deleted: reset %s", voice_id, uid, changed)
+    return changed
 
 
 async def preview(store, uid: str | None, voice_id: str) -> bytes | None:

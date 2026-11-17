@@ -27,6 +27,10 @@ class HostRequest(BaseModel):
     # What only this host knows: their own notes and background. It reaches the
     # writers, never listeners (see main._public_request).
     context: str = Field(default="", max_length=NOTES_CHARS)
+    # The creator's own voice (voices.py, kind "own"): this host is the creator speaking for
+    # themselves, and the writers keep to what the source says about them. Set by
+    # voices.check_hosts from the record, never taken from the browser.
+    own_voice: bool = False
 
 
 MAX_RULES = 8
@@ -48,6 +52,18 @@ class OutlineBeat(BaseModel):
     title: str = Field(min_length=1, max_length=80)
     notes: str = Field(default="", max_length=600)
     minutes: float = Field(default=1.0, gt=0, le=15)
+
+
+class CreatorVoice(BaseModel):
+    """The creator, speaking the episode's first line in their own voice. Only the planner
+    (who writes the line) and the speech step (who voices it) know about them; they aren't
+    a host."""
+    name: str = Field(min_length=1, max_length=60)
+    voice: str = Field(max_length=80)        # their own voice_... (voices.py, kind "own")
+    fallback: str = Field(default="", max_length=40)
+    gender: Gender = ""
+    # What the line does: "welcome" (the show intro's welcome) and/or "memo" (why they made it)
+    opens: list[Literal["welcome", "memo"]] = Field(default_factory=list, max_length=2)
 
 
 class ShowRequest(BaseModel):
@@ -86,6 +102,10 @@ class ShowRequest(BaseModel):
     show_name: str = Field(default="", max_length=60)
     intro_line: str = Field(default="", max_length=200)
     intro_style: str = Field(default="", max_length=40)   # a catalog.INTRO_OPENINGS id
+    # The creator opens the episode in their own voice (the show intro's welcome, or a voice
+    # memo's opener): one line the planner writes for them, spoken before the hosts. Set by
+    # the server (voices.creator_for), never taken from the browser.
+    creator: CreatorVoice | None = None
     # Hard rules: lines the creator says the hosts must never cross, whatever the style,
     # a persona or a listener asks for. Private to the creator (main._public_request).
     hard_rules: list[str] = Field(default_factory=list, max_length=40)
@@ -129,6 +149,8 @@ class ShowIntroIn(BaseModel):
     opening: str = Field(default="warm", max_length=40)   # a catalog.INTRO_OPENINGS id: how the hosts open
     music: str = Field(default="auto", max_length=MUSIC_CHARS)
     enabled: bool = True
+    # The welcome is said in the creator's own voice (voices.py, kind "own"), then the hosts start.
+    own_welcome: bool = False
 
 
 class MemoOptions(BaseModel):
@@ -146,6 +168,7 @@ class MemoOptions(BaseModel):
     language: str = Field(default="", max_length=60)       # "" = the memo's own
     credit_as: str = Field(default="", max_length=40)      # "" = your first name
     use_show_intro: bool = True
+    open_in_my_voice: bool = False          # the first line is yours, in your own voice
     visibility: Visibility = "private"
     shared_with: list[str] = Field(default_factory=list, max_length=200)
     album_ids: list[str] = Field(default_factory=list, max_length=20)
@@ -277,6 +300,7 @@ class MemoSetupIn(BaseModel):
     template: str = Field(default="", max_length=80)        # "" = the format the memo suggests
     review: bool = False
     language: str = Field(default="", max_length=40)        # "" = the memo's own
+    open_in_my_voice: bool = False
     visibility: Literal["private", "connections", "public"] = "private"
 
 
@@ -300,6 +324,7 @@ class Host(BaseModel):
     voice: str
     fallback: str = ""      # a custom voice's stock stand-in (see HostRequest.fallback)
     gender: str = ""
+    own_voice: bool = False  # the creator, speaking for themselves (see HostRequest.own_voice)
     likes: str = ""
     specialties: str = ""
     skills: str = ""
@@ -321,6 +346,10 @@ class ShowPlan(BaseModel):
     # The show's first lines, written with the plan so audio can start without
     # waiting on a writer call. Empty means the writers open the show.
     cold_open: list["Line"] = []
+    # The creator's own first line, before the cold open (ShowRequest.creator): spoken in their
+    # own voice. Kept apart from the cold open so an edited outline, which drops the cold
+    # open, still opens with it.
+    opener: "Line | None" = None
     # Short reactions the hosts say the instant they're interrupted, voiced ahead of
     # time so one plays while the real answer is being written.
     reactions: list["Reaction"] = []

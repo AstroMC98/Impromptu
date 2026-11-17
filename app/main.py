@@ -322,7 +322,7 @@ def _public_request(req: dict) -> dict:
     the memo)."""
     def public(h: dict) -> dict:
         return {**{k: v for k, v in h.items() if k != "context"}, "has_notes": bool(h.get("context"))}
-    out = {**{k: v for k, v in req.items() if k not in ("direction", "hard_rules")},
+    out = {**{k: v for k, v in req.items() if k not in ("direction", "hard_rules", "creator")},
            "hosts": [public(h) for h in req.get("hosts", [])], "has_rules": bool(req.get("hard_rules"))}
     if isinstance(req.get("host"), dict):   # a co-hosted call's co-host
         out["host"] = public(req["host"])
@@ -439,6 +439,8 @@ def _public_doc(doc: dict) -> dict:
         "show_notes": doc.get("show_notes"),
         "music": {k: v for k, v in (doc.get("music") or {}).items() if k in {"source", "label", "regions"}},
         "show_name": (doc.get("intro") or {}).get("show_name", ""),
+        # someone's own voice speaks in it (voices.label): "an AI copy of <name>'s voice"
+        "own_voice": doc.get("own_voice"),
         "expires_at": doc.get("expires_at"),
         "briefing": doc.get("briefing"),
         # co-hosted calls: how the editing went, and whether the unedited call is kept
@@ -484,6 +486,7 @@ def _list_item(d: dict) -> dict:
         "duration_s": d.get("duration_s", 0),
         "minutes": d.get("minutes"),
         "hosts": [h.get("name", "") for h in d.get("hosts", [])],
+        "own_voice": d.get("own_voice"),
         "owner_uid": d.get("owner_uid"),
         "owner_name": d.get("owner_name", ""),
         "visibility": d.get("visibility", "private"),
@@ -502,7 +505,7 @@ def _start_room(doc: dict, req: ShowRequest, source: str, model: Gemini, intro: 
 
 # ---- intros and music ------------------------------------------------------------------
 
-AUTO_INTRO = {"custom": False, "show_name": "", "intro_line": "", "music": "auto", "opening": ""}
+AUTO_INTRO = {"custom": False, "show_name": "", "intro_line": "", "music": "auto", "opening": "", "own_welcome": False}
 
 
 async def _intro_for(user: User, use_saved: bool) -> dict:
@@ -511,7 +514,8 @@ async def _intro_for(user: User, use_saved: bool) -> dict:
     saved = (await store.get_user(user.uid) or {}).get("show_intro") if use_saved else None
     if saved and saved.get("enabled", True):
         return {"custom": True, "show_name": saved.get("show_name", ""), "intro_line": saved.get("intro_line", ""),
-                "music": saved.get("music") or "auto", "opening": saved.get("opening") or ""}
+                "music": saved.get("music") or "auto", "opening": saved.get("opening") or "",
+                "own_welcome": bool(saved.get("own_welcome"))}
     return dict(AUTO_INTRO)
 
 
@@ -1323,14 +1327,14 @@ async def voice_sample(voice_id: str, request: Request) -> Response:
 
 @app.delete("/api/voices/{voice_id}")
 async def delete_voice(voice_id: str, request: Request) -> dict:
-    """Delete one of your voices. Personas that used it go back to Auto."""
+    """Delete one of your voices. Personas, setups, briefing templates and drafts that used it go
+    back to its studio stand-in; your intro and memo setups stop opening in your voice."""
     _require_origin(request)
     user = await require_user(request)
+    rec = next((v for v in await store.list_items(user.uid, voices_mod.KIND) if v.get("id") == voice_id), None)
     await voices_mod.delete(store, gemini(), user.uid, voice_id)
-    for p in await store.list_items(user.uid, "personas"):
-        if p.get("voice") == voice_id:
-            await store.put_item(user.uid, "personas", {**p, "voice": "auto", "updated_at": time.time()})
-    return {"ok": True}
+    changed = await voices_mod.forget(store, user.uid, rec) if rec else {}
+    return {"ok": True, "reset": changed}
 
 
 # ---- connections ---------------------------------------------------------------------
@@ -1534,6 +1538,7 @@ async def _make_briefing(user: User, template: dict, minutes: int, tz: str, *,
     when = datetime.now(ZoneInfo(tz))
     source = briefing.compose_source(user.name, template, updates, when)
     req = briefing.request_for(template, minutes, source, len(updates))
+    await voices_mod.check_hosts(store, user.uid, req.hosts, lenient=True)
     show_id = secrets.token_urlsafe(9)
     now = time.time()
     doc = {
@@ -1563,6 +1568,7 @@ async def _make_briefing(user: User, template: dict, minutes: int, tz: str, *,
         "style_label": req.style_label or style_label(req.vibe),
         "style_history": [],
         "hosts": [{"name": h.name, "persona": h.persona, "voice": h.voice, "gender": h.gender} for h in req.hosts],
+        "own_voice": voices_mod.label(req.hosts, None, user.name),
         "beats": [],
         "minutes": minutes,
         "language": req.language,
@@ -1911,8 +1917,11 @@ async def create_show(body: NewShow, request: Request) -> dict:
     intro = await _intro_for(user, body.use_show_intro)
     # Recorded pods, and the direction they're written to, only come from a voice
     # memo; the show's name and intro line only from the creator's saved intro.
+    creator = await voices_mod.creator_for(store, user.uid, memo_mod.credit_name("", user.name),
+                                           ["welcome"] if intro.get("own_welcome") else [])
     req = body.request.model_copy(update={"mode": "live", "direction": "", "show_name": intro["show_name"],
-                                          "intro_line": intro["intro_line"], "intro_style": intro["opening"]})
+                                          "intro_line": intro["intro_line"], "intro_style": intro["opening"],
+                                          "creator": creator})
     cost = _cost(req.minutes, req.research)
     if user.credits < cost:
         raise _broke((
@@ -1953,6 +1962,7 @@ async def create_show(body: NewShow, request: Request) -> dict:
         "style_label": req.style_label or style_label(req.vibe),
         "style_history": [],
         "hosts": [{"name": h.name, "persona": h.persona, "voice": h.voice, "gender": h.gender} for h in req.hosts],
+        "own_voice": voices_mod.label(req.hosts, req.creator, user.name),
         "beats": [],
         "minutes": req.minutes,
         "language": req.language,
@@ -2487,6 +2497,9 @@ async def start_draft(show_id: str, request: Request) -> dict:
         req = ShowRequest(source=source, **doc["request"])
     except ValidationError as exc:
         raise HTTPException(status_code=422, detail="This draft can't be started: its source is missing.") from exc
+    await voices_mod.check_hosts(store, user.uid, req.hosts, lenient=True)
+    if req.creator and (await voices_mod.own_voice(store, user.uid) or {}).get("id") != req.creator.voice:
+        req = req.model_copy(update={"creator": None})
     model = _check_capacity()
     intro = doc.get("intro") or AUTO_INTRO
     theme, music = await _live_theme(user.uid, intro, music_mood_for(req.vibe, doc.get("template")), show_id)
@@ -2494,7 +2507,9 @@ async def start_draft(show_id: str, request: Request) -> dict:
     await _charge(user, cost, show_id)
     now = time.time()
     fields = {"status": "live", "started_at": now, "created_at": now, "credits_charged": cost,
-              "credits_per_minute": _rate(req.research), "music": music}
+              "credits_per_minute": _rate(req.research), "music": music,
+              "request": req.model_dump(exclude={"source"}),
+              "own_voice": voices_mod.label(req.hosts, req.creator, doc.get("owner_name") or user.name)}
     doc.update(fields)
     await store.update_show(show_id, fields)
     _start_room(doc, req, source, model, intro=theme)
@@ -2568,12 +2583,16 @@ async def create_memo(request: Request, audio: UploadFile = File(...), options: 
     credit = memo_mod.credit_name(opts.credit_as, user.name)
     memo = {"file": f"memo.{AUDIO_EXTENSIONS[mime]}", "mime": mime, "bytes": len(data),
             "duration_s": opts.client_duration_s, "credit": credit}
+    intro = await _intro_for(user, opts.use_show_intro)
+    creator = await voices_mod.creator_for(
+        store, user.uid, credit, (["memo"] if opts.open_in_my_voice else []) + (["welcome"] if intro.get("own_welcome") else []))
     doc = memo_mod.new_doc(
         show_id, uid=user.uid, owner_name=user.name, opts=opts.model_copy(update={"music": music}), memo=memo,
-        intro=await _intro_for(user, opts.use_show_intro),
-        shared_with=await _clean_share_list(user, opts.shared_with),
+        intro=intro, shared_with=await _clean_share_list(user, opts.shared_with),
         album_ids=await _owned_album_ids(user, opts.album_ids), tags=_clean_tags(opts.tags),
     )
+    doc["creator"] = creator.model_dump() if creator else None       # private: never in _public_doc
+    doc["own_voice"] = voices_mod.label(opts.hosts, creator, user.name)
     await store.create_show(doc)
     try:
         await store.put_show_file(show_id, memo["file"], data, mime)
@@ -2666,7 +2685,9 @@ async def save_show_intro(body: ShowIntroIn, request: Request) -> dict:
     user = await require_user(request)
     intro = {"show_name": body.show_name.strip(), "intro_line": body.intro_line.strip(),
              "opening": body.opening if body.opening in INTRO_OPENINGS_BY_ID else "warm",
-             "music": await _check_music(user.uid, body.music), "enabled": body.enabled, "updated_at": time.time()}
+             "music": await _check_music(user.uid, body.music), "enabled": body.enabled, "updated_at": time.time(),
+             # the welcome in your own voice: only with one to say it in
+             "own_welcome": bool(body.own_welcome and await voices_mod.own_voice(store, user.uid))}
     await store.update_user(user.uid, {"show_intro": intro})
     return {"intro": intro}
 

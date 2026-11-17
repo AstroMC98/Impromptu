@@ -256,6 +256,29 @@ The House / Yours / Studio shelves from the pitch, replacing today's plain voice
   (pods, setups, intros); deleting cleans up references. Real key: a memo pod opened in Marc's voice (needs his
   recording from 5.0).
 
+**As built (2026-11-17).**
+- `HostRequest.own_voice` / `Host.own_voice` are set only by `voices.check_hosts` from the record, never taken
+  from the browser. An own voice is refused while `VOICE_CLONING` is off. The rule (`prompts.own_voice_rule`)
+  goes to the planner as well as the writers, because the planner writes the cold open. The first real run showed
+  why: without it, the cold open gave the creator an embellished anecdote.
+- The opener is `ShowRequest.creator` (a `CreatorVoice`: name, voice, fallback, gender,
+  `opens: ["welcome" | "memo"]`), built by `voices.creator_for` on the server. The planner writes it as `opener`
+  (an extra schema field, only when there is one), and it is kept in `ShowPlan.opener`, apart from the cold open,
+  so an edited memo outline keeps it. `ShowRunner._cold_open` says it first. Speech knows the creator through
+  `llm.creator_host`, which never makes them a host. If a host has the creator's name, the opener goes out as
+  "<name> (creator)"; if a host *is* the creator's own voice, that host says it.
+- The welcome: `ShowIntroIn.own_welcome`, saved only when you have an own voice. The hosts then "pick up from
+  <name>'s welcome" and don't welcome listeners again. The memo option is `MemoOptions.open_in_my_voice`, and
+  memo setups keep it.
+- The label: `doc.own_voice = {name}` (`voices.label`) on new pods, drafts when they start, memo pods and
+  briefings. `_public_doc` and `_list_item` carry it. `components.ownVoiceNote` shows it on the pod page, in the
+  player and on Explore's card and panel. `request.creator` (the voice ID) is left out of the public request.
+- Deleting (`voices.forget`): personas, setups, call setups and briefing templates go to the voice's stand-in;
+  memo setups and the intro stop opening in your voice; drafts lose the voice and the opener. Finished pods keep
+  their audio and label. A draft started later is checked leniently: a voice gone since speaks with its stand-in.
+- Real key: a memo pod opened in Marc's own voice (welcome and memo line together) and a memo pod with him as a
+  host. Both were voiced with no refusals and both carried the label. The voice was deleted after.
+
 ## Rollout
 
 - Commit each milestone separately; the foundation goes first, as its own commit.

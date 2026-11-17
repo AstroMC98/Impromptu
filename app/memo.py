@@ -109,9 +109,11 @@ def new_doc(show_id: str, *, uid: str, owner_name: str, opts: MemoOptions, memo:
     }
 
 
-def build_request(brief: MemoBrief, opts: MemoOptions, source: str, *, credit: str, intro: dict | None) -> ShowRequest:
+def build_request(brief: MemoBrief, opts: MemoOptions, source: str, *, credit: str, intro: dict | None,
+                  creator: dict | None = None) -> ShowRequest:
     """The episode's request. Its format: the template the owner picked, else their
-    vibe or style with the memo's suggested format's hosts, else what the memo suggests."""
+    vibe or style with the memo's suggested format's hosts, else what the memo suggests.
+    creator: the owner opening it in their own voice (voices.creator_for, set at upload)."""
     fmt = template_request(opts.template or "") or template_request(brief.format) or template_request(DEFAULT_FORMAT)
     style = {k: fmt[k] for k in ("style", "style_label", "accent", "vibe")}
     preset = PRESETS_BY_ID.get(opts.vibe or "")
@@ -125,7 +127,7 @@ def build_request(brief: MemoBrief, opts: MemoOptions, source: str, *, credit: s
         language=opts.language.strip() or brief.language, source_names=[f"Voice memo by {credit}"],
         mode="recorded", direction=prompts.memo_direction(credit),
         show_name=intro.get("show_name", ""), intro_line=intro.get("intro_line", ""),
-        intro_style=intro.get("opening", ""), **style,
+        intro_style=intro.get("opening", ""), creator=creator or None, **style,
     )
 
 
@@ -315,7 +317,8 @@ class MemoJob:
 
         self._update(stage="outlining", detail="Planning the episode")
         source = prompts.memo_source(brief, dossier, self.credit)
-        req = build_request(brief, self.options, source, credit=self.credit, intro=self.doc.get("intro"))
+        req = build_request(brief, self.options, source, credit=self.credit, intro=self.doc.get("intro"),
+                            creator=self.doc.get("creator"))
         plan = await self._retry(lambda: self.gemini.plan_show(req, source), PLAN_TIMEOUT_SECONDS, "plan the episode")
         await self.store.put_text(self.id, "source.txt", source)
         self._update(self._outline_fields(req, plan, source, template=self.options.template or brief.format))

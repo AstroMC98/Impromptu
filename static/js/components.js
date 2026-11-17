@@ -642,3 +642,9 @@ export function talking(store, pos) {
   if (!at || at.done) return "";
   return `${at.seg.lines[at.idx].speaker} is talking`;
 }
+
+/** The label a pod carries when someone's own voice speaks in it (app/voices.label), or "". */
+export function ownVoiceNote(show) {
+  const name = show?.own_voice?.name;
+  return name ? `Some of this episode is spoken with an AI copy of ${name}’s voice.` : "";
+}

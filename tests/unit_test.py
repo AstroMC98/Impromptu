@@ -3056,6 +3056,211 @@ def _():
     assert voiced_spans(hush(1.0), rate) == [] and voiced_spans(b"", rate) == []
 
 
+# ---- milestone 6: using your own voice ---------------------------------------------------
+
+async def _own_store(uid="ann", cloning=True):
+    """A store where `uid` has an own voice (voice_ownann01) and a designed one, cloning on or off."""
+    from app import config, voices
+    config.settings.voice_cloning = cloning
+    s = LocalStore(tempfile.mkdtemp(prefix="m6-"))
+    await s.put_item(uid, voices.KIND, {"id": "voice_ownann01", "kind": "own", "owner_uid": uid, "label": "Ann",
+                                        "gender": "female", "fallback": "Leda", "kept": True, "missing": False})
+    await s.put_item(uid, voices.KIND, {"id": "voice_desann01", "kind": "designed", "owner_uid": uid, "label": "Gravel",
+                                        "gender": "male", "fallback": "Puck", "kept": True, "missing": False})
+    return s
+
+
+@check("your voice as a host: only the record says it's yours, nobody else may use it, and switched off it's refused")
+async def _():
+    from app import config, voices
+    was = config.settings.voice_cloning
+    try:
+        s = await _own_store()
+        hosts = [HostRequest(name="Ann", voice="voice_ownann01", own_voice=False),
+                 HostRequest(name="Max", voice="voice_desann01", own_voice=True)]      # the browser's claim is ignored
+        await voices.check_hosts(s, "ann", hosts)
+        assert (hosts[0].own_voice, hosts[0].fallback, hosts[1].own_voice) == (True, "Leda", False)
+        for uid in ("bob", None):                                                   # someone else, or nobody
+            try:
+                await voices.check_hosts(s, uid, [HostRequest(name="Ann", voice="voice_ownann01")])
+                raise AssertionError("someone else's own voice was accepted")
+            except voices.VoiceError as e:
+                assert e.status == 403
+        config.settings.voice_cloning = False
+        try:
+            await voices.check_hosts(s, "ann", [HostRequest(name="Ann", voice="voice_ownann01")])
+            raise AssertionError("own voice accepted with cloning off")
+        except voices.VoiceError:
+            pass
+        assert await voices.own_voice(s, "ann") is None
+        late = [HostRequest(name="Ann", voice="voice_ownann01", fallback="Leda", own_voice=True)]
+        await voices.check_hosts(s, "ann", late, lenient=True)                       # a draft started later
+        assert (late[0].voice, late[0].own_voice) == ("Leda", False)
+        # the label: whenever an own voice speaks, a host or the creator's opener
+        assert voices.label(hosts, None, "Ann Lee") == {"name": "Ann Lee"}
+        assert voices.label([HostRequest(name="Max", voice="Puck")], None, "Ann") is None
+        assert voices.label([{"name": "x", "own_voice": False}], {"voice": "voice_ownann01"}, "Ann") == {"name": "Ann"}
+    finally:
+        config.settings.voice_cloning = was
+
+
+@check("your voice opens the episode: only with your own voice, and the planner writes the line for you, not a host")
+async def _():
+    from app import config, voices
+    from app import prompts
+    from app.models import CreatorVoice
+    was = config.settings.voice_cloning
+    try:
+        s = await _own_store()
+        assert await voices.creator_for(s, "ann", "Ann", []) is None                 # nothing asked for
+        assert await voices.creator_for(s, "bob", "Bob", ["memo"]) is None           # no own voice
+        c = await voices.creator_for(s, "ann", "Ann", ["memo", "welcome", "memo", "bogus"])
+        assert (c.voice, c.fallback, c.gender, c.opens) == ("voice_ownann01", "Leda", "female", ["memo", "welcome"])
+        hosts = [{"name": "Zoe"}, {"name": "Dre"}]
+        # a voice memo opened in your voice
+        req = ShowRequest(source="x", style="calm", hosts=hosts, mode="recorded", creator=CreatorVoice(name="Ann", voice="voice_ownann01", opens=["memo"]))
+        plan_sys = prompts.planner_system(req, "x")
+        assert "`opener` is one line said before the cold open by Ann" in plan_sys and "voice memo" in plan_sys
+        assert "welcome the listeners" in plan_sys                                   # the hosts still welcome
+        assert prompts.plan_schema(2, opener=True)["required"][-1] == "opener"
+        assert "opener" not in prompts.plan_schema(2)["properties"]
+        # your intro's welcome in your voice: the hosts pick up from it
+        req = req.model_copy(update={"show_name": "Ann Asks", "intro_line": "Questions worth asking.",
+                                     "creator": CreatorVoice(name="Ann", voice="voice_ownann01", opens=["welcome"])})
+        plan_sys = prompts.planner_system(req, "x")
+        assert 'welcome the listeners to "Ann Asks"' in plan_sys and "pick up from Ann's welcome" in plan_sys
+        assert plan_sys.count("Questions worth asking.") == 1                         # said once, by Ann
+        plan = ShowPlan(title="T", tagline="t", hosts=[Host(name="Zoe", persona="p", voice="Kore"), Host(name="Dre", persona="p", voice="Puck")],
+                        beats=[Beat(title="b", notes="n")])
+        writer = prompts.writer_system(req, plan, "x", "calm", [])
+        assert "opens with one line from Ann" in writer and "never write lines for them" in writer
+        # a welcome with no show to welcome people to: no opener at all
+        assert prompts.opener_rule(req.model_copy(update={"show_name": ""})) == ""
+        assert prompts.opener_rule(ShowRequest(source="x", style="calm", hosts=hosts)) == ""
+    finally:
+        config.settings.voice_cloning = was
+
+
+@check("your voice as a host: the writers keep to opinions and reactions, never private facts the source didn't give")
+def _():
+    from app import prompts
+    from app.llm import _reconcile_hosts
+    req = ShowRequest(source="x", style="calm", hosts=[{"name": "Ann", "voice": "voice_ownann01", "gender": "female",
+                                                        "fallback": "Leda", "own_voice": True}, {"name": "Dre"}])
+    planner = prompts.planner_system(req, "x")
+    assert "Ann\", the show's creator speaking for themselves: keep the name" in planner
+    assert "Ann is the show's creator, speaking for themselves" in planner and "anecdote" in planner   # the cold open too
+    hosts = _reconcile_hosts(req, [Host(name="P", persona="", voice="Kore", gender="female"), Host(name="Q", persona="", voice="Puck", gender="male")])
+    assert hosts[0].own_voice and not hosts[1].own_voice
+    plan = ShowPlan(title="T", tagline="t", hosts=hosts, beats=[Beat(title="b", notes="n")])
+    writer = prompts.writer_system(req, plan, "x", "calm", [])
+    assert "Ann is the show's creator, speaking for themselves" in writer and "private life" in writer
+    assert writer.count("is the show's creator, speaking for themselves") == 1         # Dre is just a host
+    # a stock voice can't claim to be the creator's own
+    stock = ShowRequest(source="x", style="calm", hosts=[{"name": "Ann", "voice": "Kore", "own_voice": True}])
+    assert not _reconcile_hosts(stock, [Host(name="P", persona="", voice="Kore")])[0].own_voice
+
+
+@check("your voice opens the episode: the plan's opener is said first, in your voice, and the hosts take over")
+async def _():
+    from app import llm, prompts
+    from app.models import CreatorVoice
+    g = llm.Gemini.__new__(llm.Gemini)
+    g.settings = Settings()
+    seen = {}
+
+    async def plan_call(**kw):
+        seen["schema"] = kw["schema"]
+        return {"title": "T", "tagline": "t", "about": "a", "beats": [{"title": "b1", "notes": "n", "minutes": 2}] * 3,
+                "hosts": [{"name": "Zoe", "gender": "female", "persona": "p", "voice": "Kore"},
+                          {"name": "Ann", "gender": "male", "persona": "p", "voice": "Puck"}],
+                "reactions": [], "opener": "  Hi, it's Ann.   I keep wondering about run clubs. ",
+                "cold_open": [{"speaker": "Zoe", "text": "Run clubs!"}, {"speaker": "Ann", "text": "Everywhere."}]}
+    g._json_call = plan_call
+    creator = CreatorVoice(name="Ann", voice="voice_ownann01", fallback="Leda", gender="female", opens=["memo"])
+    req = ShowRequest(source="x", style="calm", hosts=[{"name": "Zoe"}, {"name": "Ann"}], minutes=4, mode="recorded", creator=creator)
+    plan = await g.plan_show(req, "x")
+    assert "opener" in seen["schema"]["required"]
+    # a host is called Ann too, so the creator speaks under a name no host has
+    assert (plan.opener.speaker, plan.opener.text) == ("Ann (creator)", "Hi, it's Ann. I keep wondering about run clubs.")
+    assert [ln.speaker for ln in plan.cold_open] == ["Zoe", "Ann"]
+
+    runner = ShowRunner(req, "x", gemini=None, settings=Settings(speech_by_turn=False), room=StubRoom(), plan=plan)
+    first = await runner._cold_open()
+    assert [ln.speaker for ln in first.segment.lines] == ["Ann (creator)", "Zoe", "Ann"]
+    voiced = []
+
+    class Speaks:
+        async def stream_speech(self, lines, hosts):
+            voiced.append((lines[0].speaker, hosts[0].voice, hosts[0].fallback))
+            yield b"\x10\x00" * 2400
+    runner.gemini = Speaks()
+    runner._commit(first)
+    await asyncio.wait_for(runner._speak(first), 10)
+    assert voiced[0] == ("Ann (creator)", "voice_ownann01", "Leda") and voiced[2][0] == "Ann"
+    assert voiced[2][1] != "voice_ownann01"                         # the host called Ann speaks with her own voice
+    assert not any(e.get("type") == "plan" and "opener" in e for e in runner.room.events)
+    # an edited outline drops the cold open but keeps your line
+    from app.memo import apply_edits
+    from app.models import BeatEdit, ProduceMemo
+    edited = apply_edits(plan, ProduceMemo(beats=[BeatEdit(title=t, notes="") for t in ("new", "two", "three")]))
+    assert edited.cold_open == [] and edited.opener == plan.opener
+    # with a host in the creator's own voice, the opener is theirs: one speaker, one voice
+    own = plan.model_copy(update={"hosts": [plan.hosts[0], plan.hosts[1].model_copy(update={"own_voice": True, "voice": "voice_ownann01"})]})
+    assert llm.creator_speaker("Ann", own.hosts) == "Ann"
+    assert llm.creator_host(req, own.model_copy(update={"opener": Line(speaker="Ann", text="Hi")})) is None
+    # no opener without a creator, whatever the model sends
+    plain = await g.plan_show(req.model_copy(update={"creator": None}), "x")
+    assert plain.opener is None and "opener" not in seen["schema"]["properties"]
+
+
+@check("deleting your voice: setups, personas, templates, intros and drafts that used it go back to a studio voice")
+async def _():
+    from app import config, voices
+    was = config.settings.voice_cloning
+    try:
+        s = await _own_store()
+        own = {"id": "voice_ownann01", "kind": "own", "fallback": "Leda"}
+        await s.put_item("ann", "personas", {"id": "p1", "name": "Ann", "voice": "voice_ownann01"})
+        await s.put_item("ann", "personas", {"id": "p2", "name": "Zed", "voice": "Kore"})
+        await s.put_item("ann", "setups", {"id": "s1", "hosts": [{"name": "Ann", "voice": "voice_ownann01", "own_voice": True}, {"name": "Dre", "voice": "Puck"}]})
+        await s.put_item("ann", "callsetups", {"id": "c1", "host": {"name": "Ann", "voice": "voice_ownann01"}})
+        await s.put_item("ann", "briefing_templates", {"id": "t1", "hosts": [{"name": "Ann", "voice": "voice_ownann01"}]})
+        await s.put_item("ann", "memosetups", {"id": "m1", "open_in_my_voice": True})
+        await s.create_user({"uid": "ann", "name": "Ann", "show_intro": {"show_name": "Ann Asks", "own_welcome": True}})
+        await s.create_show({"id": "d1", "owner_uid": "ann", "owner_name": "Ann", "status": "draft", "own_voice": {"name": "Ann"},
+                             "request": {"hosts": [{"name": "Ann", "voice": "voice_ownann01", "own_voice": True}],
+                                         "creator": {"name": "Ann", "voice": "voice_ownann01"}}, "hosts": []})
+        await s.create_show({"id": "f1", "owner_uid": "ann", "status": "ended", "own_voice": {"name": "Ann"},
+                             "request": {"hosts": [{"name": "Ann", "voice": "voice_ownann01"}]}, "hosts": []})
+        changed = await voices.forget(s, "ann", own)
+        assert changed == {"personas": 1, "setups": 1, "callsetups": 1, "briefing_templates": 1, "memosetups": 1,
+                           "intro": 1, "drafts": 1}, changed
+        personas = {i["id"]: i for i in await s.list_items("ann", "personas")}
+        assert (personas["p1"]["voice"], personas["p2"]["voice"]) == ("Leda", "Kore")
+        setup = (await s.list_items("ann", "setups"))[0]
+        assert [(h["voice"], h["own_voice"] if "own_voice" in h else False) for h in setup["hosts"]] == [("Leda", False), ("Puck", False)]
+        assert (await s.list_items("ann", "callsetups"))[0]["host"]["voice"] == "Leda"
+        assert (await s.list_items("ann", "briefing_templates"))[0]["hosts"][0]["voice"] == "Leda"
+        assert (await s.list_items("ann", "memosetups"))[0]["open_in_my_voice"] is False
+        assert (await s.get_user("ann"))["show_intro"]["own_welcome"] is False
+        draft = await s.get_show("d1")
+        assert draft["request"]["creator"] is None and draft["request"]["hosts"][0]["voice"] == "Leda" and draft["own_voice"] is None
+        assert (await s.get_show("f1"))["own_voice"] == {"name": "Ann"}         # a finished pod keeps its audio and label
+    finally:
+        config.settings.voice_cloning = was
+
+
+@check("the label: a pod in someone's own voice says so on its page and its card; the voice ID stays private")
+def _():
+    from app.main import _list_item, _public_doc, _public_request
+    doc = {"id": "x", "own_voice": {"name": "Ann Lee"}, "hosts": [],
+           "request": {"hosts": [], "creator": {"name": "Ann", "voice": "voice_ownann01"}}}
+    assert _public_doc(doc)["own_voice"] == {"name": "Ann Lee"} and _list_item(doc)["own_voice"] == {"name": "Ann Lee"}
+    assert "creator" not in _public_request(doc["request"])
+    assert _public_doc({"id": "y", "hosts": []})["own_voice"] is None
+
+
 def main() -> int:
     width = max(len(n) for n, _, _ in RESULTS)
     for name, ok, err in RESULTS:

@@ -4,7 +4,7 @@
 // deck; Left, Right and Enter on the deck itself), and nothing is lost by passing: the deck
 // can be dealt again.
 import { api } from "../api.js";
-import { waiting } from "../components.js";
+import { ownVoiceNote, waiting } from "../components.js";
 import { coverStyle } from "../cover.js";
 import { html, setHtml } from "../html.js";
 import { icon } from "../icons.js";
@@ -30,6 +30,7 @@ const podCard = (s) => ({
   by: [joinNames((s.hosts || []).filter(Boolean)), s.style_label].filter(Boolean).join(" · "),
   blurb: s.tagline || "",
   made: s.owner_name ? `Made by ${s.owner_name}` : "",
+  ai: ownVoiceNote(s),
   tags: (s.tags || []).slice(0, 3),
   open: s.status === "live" ? "Tune in" : "Listen",
   href: `/show/${s.id}`,
@@ -82,6 +83,7 @@ export function mountDeck(host, { limit = 14 } = {}) {
         <h3>${c.title}</h3>
         ${c.by ? html`<p class="xcard-by">${c.by}</p>` : ""}
         ${c.blurb || c.made ? html`<p class="xcard-blurb">${c.blurb || c.made}</p>` : ""}
+        ${c.ai ? html`<p class="own-voice-note">${icon("mic", 13, 2.2)}<span>${c.ai}</span></p>` : ""}
       </span>
     </article>`;
 
@@ -131,6 +133,7 @@ export function mountDeck(host, { limit = 14 } = {}) {
         ${c.blurb ? html`<p class="di-blurb">${c.blurb}</p>` : ""}
         ${c.tags?.length ? html`<p class="di-tags">${c.tags.map((t) => html`<span class="chip">#${t}</span>`)}</p>` : ""}
         ${c.made ? html`<p class="di-made">${c.made}</p>` : ""}
+        ${c.ai ? html`<p class="own-voice-note">${icon("mic", 14, 2.2)}<span>${c.ai}</span></p>` : ""}
         <div class="di-actions">
           <a class="btn white big" href="${c.href}" data-link>${icon(c.open === "Make it" ? "plus" : "play", 18, 2.4)}${c.open}</a>
           <button class="btn quiet" type="button" data-swipe="keep">${icon("heart", 16, 2.2)}Keep</button>

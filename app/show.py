@@ -43,7 +43,7 @@ from . import craft
 from .clock import LiveClock
 from .config import Settings
 from .limits import COMMENT_CHARS, COMMENTS_PER_SHOW, NAME_CHARS, QUEUED_COMMENTS_PER_SHOW
-from .llm import Gemini
+from .llm import Gemini, creator_host
 from .audio import EdgeTrim, cut_turn, lay_under, voiced_spans
 from .models import (
     Beat, ContextBrief, ContextItem, InterruptNote, Line, ListenerComment, SegmentContext, SegmentDraft, ShowPlan,
@@ -626,10 +626,12 @@ class ShowRunner:
         without waiting on a writer call: audio starts several seconds sooner, and
         segment 2 is written while the cold open plays."""
         assert self.plan is not None
-        if not self.plan.cold_open:
+        # the creator's own first line goes first, in their own voice (ShowPlan.opener)
+        lines = ([self.plan.opener] if self.plan.opener and self.plan.opener.text.strip() else []) + list(self.plan.cold_open)
+        if not lines:
             return None
         draft = Draft(
-            segment=SegmentDraft(lines=list(self.plan.cold_open)),
+            segment=SegmentDraft(lines=lines),
             offered_comments=frozenset(), offered_context=frozenset(),
             style_rev=0,  # written in the original style; a restyle since is still due
             must_end=False, hearts=0,
@@ -973,6 +975,10 @@ class ShowRunner:
         assert self.plan is not None
         hosts = self.plan.hosts
         by_name = {h.name: h for h in hosts}
+        # The creator, when they open the episode in their own voice: a speaker only speech knows.
+        creator = creator_host(self.req, self.plan)
+        if creator is not None:
+            by_name.setdefault(creator.name, creator)
         samples = 0
         cancelled = False
         started = time.monotonic()
@@ -997,7 +1003,7 @@ class ShowRunner:
                 # A |reaction| is the other host's, said under the line; with one host there
                 # is nobody to say it, so it is dropped.
                 own, asides = split_asides(line.text)
-                other = next((h for h in hosts if h.name != voice[0].name), None)
+                other = None if voice[0] is creator else next((h for h in hosts if h.name != voice[0].name), None)
                 if not own:                       # nothing but a reaction: it is the line
                     own, asides = " ".join(words for _, words in asides), []
                 if own != line.text:
@@ -1047,7 +1053,7 @@ class ShowRunner:
                 fresh start at every line. Anything that goes wrong, and the lines are voiced
                 one by one as before."""
                 voice = [by_name.get(draft.lines[idx[0]].speaker, hosts[0])]
-                other = next((h for h in hosts if h.name != voice[0].name), None)
+                other = None if voice[0] is creator else next((h for h in hosts if h.name != voice[0].name), None)
                 split = [split_asides(draft.lines[i].text) for i in idx]
                 clips: list[bytes] | None = None
                 if all(own for own, _ in split):
@@ -1416,7 +1422,7 @@ class ShowRunner:
 
     def _publish_plan(self) -> None:
         assert self.plan is not None
-        self.room.publish({"type": "plan", **self.plan.model_dump(exclude={"cold_open", "reactions"})})
+        self.room.publish({"type": "plan", **self.plan.model_dump(exclude={"cold_open", "reactions", "opener"})})
 
     async def _voice_stingers(self) -> None:
         """Voice the plan's reactions once the cold open is on its way, so one can play

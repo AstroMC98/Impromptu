@@ -4,7 +4,7 @@
 import { coverUrl } from "../cover.js";
 import {
   callins, callinsKey, chapterBar, chapterBarKey, chapters, chaptersKey, contextKey, contextList, showNotes, statusText,
-  talking,
+  ownVoiceNote, talking,
 } from "../components.js";
 import { html, renderSpoken, setHtml } from "../html.js";
 import { icon } from "../icons.js";
@@ -30,7 +30,8 @@ export function mountNowPlaying(host, ctl, { page = false, onClose } = {}) {
     </header>
     <div class="np-cover" role="img" data-r="cover"></div>
     <div class="np-titlebar">
-      <div class="np-title"><h1 data-r="title"></h1><span class="muted" data-r="hosts"></span></div>
+      <div class="np-title"><h1 data-r="title"></h1><span class="muted" data-r="hosts"></span>
+        <p class="own-voice-note" data-r="ownvoice" hidden></p></div>
       ${ctl.live ? html`<button class="round-btn outline" type="button" data-action="add-context" aria-label="Add context">${icon("plus", 20, 2.4)}</button>` : ""}
     </div>
     <div class="creator-bar np-creator" data-r="creator"></div>
@@ -100,6 +101,9 @@ export function mountNowPlaying(host, ctl, { page = false, onClose } = {}) {
     r.set("from", from, () => html`<strong>${from}</strong>`);
     r.set("title", s.show.title, () => s.show.title || "Getting the studio ready");
     r.set("hosts", s.hostNames(), () => s.hostNames());
+    const own = ownVoiceNote(s.show);
+    r.el("ownvoice").hidden = !own;
+    r.set("ownvoice", own, () => html`${icon("mic", 14, 2.2)}<span>${own}</span>`);
     r.set("cover", `${s.show.title}|${s.show.accent}`, () => html`
       <span class="cover-brand logo" aria-hidden="true"></span>
       <span class="cover-title">${s.show.title || "…"}</span>`);

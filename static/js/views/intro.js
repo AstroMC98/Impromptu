@@ -1,7 +1,8 @@
 // /intro — your show intro. Every pod opens with a few seconds of theme music and the
 // hosts' welcome. Here you name the show, pick how the hosts open it (a warm welcome, a
 // cold open, a radio announcer…), give them a line of your own and choose the theme, with
-// what it will sound like shown on a small stage as you go.
+// what it will sound like shown on a small stage as you go. With your own voice made
+// (/you/voice), you can say the welcome yourself, in it.
 import { api } from "../api.js";
 import { material, orb } from "../components.js";
 import { coverStyle } from "../cover.js";
@@ -12,6 +13,7 @@ import { loginPath, session } from "../session.js";
 import { applyAccent } from "../theme.js";
 import { confirmSheet } from "../ui.js";
 import { toast } from "../util.js";
+import { loadVoices } from "../voices.js";
 import { appHeader, bindHeader } from "./library.js";
 
 const HOUSE_ACCENT = "#6A4FB0";
@@ -26,10 +28,13 @@ export async function introView(root) {
     return null;
   }
   applyAccent(document.documentElement, HOUSE_ACCENT);
-  const [{ intro }, { music: mine }] = await Promise.all([
+  const [{ intro }, { music: mine }, voices] = await Promise.all([
     api.showIntro().catch(() => ({ intro: null })),
     api.myMusic().catch(() => ({ music: [] })),
+    loadVoices({ force: true }),
   ]);
+  // your own voice, if you've made one and it's switched on
+  const ownVoice = session.options?.voice_cloning ? voices.mine.find((v) => v.kind === "own" && !v.missing) : null;
   const openings = session.options.intro_openings || [];
   const packs = session.options.music?.library || [];
   const state = {
@@ -37,6 +42,7 @@ export async function introView(root) {
     music: intro?.music || "auto",
     opening: openings.some((o) => o.id === intro?.opening) ? intro.opening : openings[0]?.id || "warm",
     enabled: intro?.enabled ?? true,
+    ownWelcome: Boolean(ownVoice && intro?.own_welcome),
     playing: "",
   };
   const player = new Audio();
@@ -71,6 +77,15 @@ export async function introView(root) {
           <h2 class="create-h2">Theme music</h2>
           <div class="mtile-grid" role="radiogroup" aria-label="Theme music" data-music-list></div>
         </section>
+
+        ${ownVoice ? html`<section class="intro-sec">
+          <h2 class="create-h2">Who says the welcome</h2>
+          <button type="button" role="switch" class="radio-card research-card" data-own-welcome aria-checked="false">
+            <span class="radio-dot" aria-hidden="true"></span>
+            <span class="radio-text"><span class="radio-title">Say the welcome in my voice</span>
+              <span class="radio-desc">You welcome listeners to your show in your own voice, then the hosts start. Pods with it say they use an AI copy of your voice.</span></span>
+          </button>
+        </section>` : ""}
 
         <section class="intro-sec">
           <button type="button" role="switch" class="radio-card research-card" data-enabled aria-checked="true">
@@ -131,11 +146,15 @@ export async function introView(root) {
     const name = $("#in-name").value.trim();
     const line = $("#in-line").value.trim().replace(/[.!?…]+$/, "");
     applyAccent($("[data-stage]"), o.accent);
-    $("[data-preview]").textContent = `“${o.sample.replace("{show}", name || "your show").replace("{line}", line ? `, ${line}` : "")}”`;
+    const said = `“${o.sample.replace("{show}", name || "your show").replace("{line}", line ? `, ${line}` : "")}”`;
+    $("[data-preview]").textContent = state.ownWelcome ? `You, in your voice: ${said} Then the hosts start.` : said;
     $("[data-stage-music]").textContent = state.music === "none" ? "No music, straight to the hosts" : `♪ ${musicLabel()}, then`;
     $("[data-stage-style]").textContent = o.label;
   };
-  const renderEnabled = () => $("[data-enabled]").setAttribute("aria-checked", String(state.enabled));
+  const renderEnabled = () => {
+    $("[data-enabled]").setAttribute("aria-checked", String(state.enabled));
+    $("[data-own-welcome]")?.setAttribute("aria-checked", String(state.ownWelcome));
+  };
 
   const stop = () => {
     player.pause();
@@ -181,6 +200,10 @@ export async function introView(root) {
     } else if (t.closest("[data-enabled]")) {
       state.enabled = !state.enabled;
       renderEnabled();
+    } else if (t.closest("[data-own-welcome]")) {
+      state.ownWelcome = !state.ownWelcome;
+      renderEnabled();
+      renderStage();
     } else if (t.closest("[data-remove]")) {
       const ok = await confirmSheet({ title: "Remove your show intro?", message: "Pods you make next get the automatic intro. Pods already made keep theirs.", confirm: "Remove", danger: true });
       if (!ok) return;
@@ -195,7 +218,7 @@ export async function introView(root) {
     try {
       await api.saveShowIntro({
         show_name: $("#in-name").value.trim(), intro_line: $("#in-line").value.trim(),
-        opening: state.opening, music: state.music, enabled: state.enabled,
+        opening: state.opening, music: state.music, enabled: state.enabled, own_welcome: state.ownWelcome,
       });
       toast(state.enabled ? "Saved. Your next pods open with it." : "Saved. It's off for now.");
       if (!state.saved) navigate("/intro", { replace: true });
