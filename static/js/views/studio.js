@@ -3,6 +3,7 @@
 import {
   callins, callinsKey, captions, captionsKey, captionTick, chapterBar, chapterBarKey, chapterLabel, chapters, chaptersKey,
   contextKey, contextList, detourCue, hostChipsKey, hostOrbs, material, lineNews, liveBadge, liveBadgeKey, ownVoiceNote, showNotes,
+  transcriptTick,
 } from "../components.js";
 import { faceTick, stageHosts } from "../hosts.js";
 import { keys } from "../keys.js";
@@ -13,8 +14,9 @@ import { html, renderSpoken, setHtml } from "../html.js";
 import { icon, VISIBILITY_LABEL } from "../icons.js";
 import { navigate } from "../router.js";
 import { loginPath, session } from "../session.js";
+import { openMoreSheet } from "../sheets.js";
 import { bindSubscribe, creatorBar, creatorBarKey } from "../social.js";
-import { Regions, bindActions } from "../ui.js";
+import { Regions, bindActions, openSheet } from "../ui.js";
 import { fmtTime, store as local } from "../util.js";
 import { appHeader, bindHeader } from "./library.js";
 import {
@@ -41,11 +43,14 @@ export function mountStudio(root, ctl) {
           ${material()}
           <div class="pl-top">
             <span class="row gap-s"><span data-r="badge"></span><span class="clock" data-r="clock">0:00</span></span>
-            <span class="pl-chapter" data-r="chapterlabel"></span>
+            <span class="row gap-s pl-topright">
+              <span class="pl-chapter" data-r="chapterlabel"></span>
+              <span class="pl-presence-slot" data-fx-presence></span>
+            </span>
           </div>
           <div class="pl-hosts" data-r="plhosts" aria-hidden="true"></div>
           <div class="pl-captions" data-r="captions" aria-label="Captions"></div>
-          <div class="pl-fx" data-fx aria-hidden="true"></div>
+          <div class="pl-fx" data-fx></div>
           <p class="sr-only" data-r="said" aria-live="polite"></p>
           <div class="pl-bottom">
             <div class="chapter-bar" data-r="chapters" aria-hidden="true"></div>
@@ -73,13 +78,10 @@ export function mountStudio(root, ctl) {
             <span data-r="avatars"></span>
             <span class="col"><strong data-r="hostnames"></strong><span class="muted small" data-r="stylemeta"></span></span>
           </div>
-          <div class="row gap wrap">
-            ${s.producer && ctl.live ? html`<button class="btn white" type="button" data-action="interrupt">${icon("mic", 18)}Interrupt</button>` : ""}
+          <div class="row gap wrap meta-pills">
+            ${s.producer && ctl.live ? html`<button class="btn white" type="button" data-action="interrupt">${icon("mic", 18)}Hold to interrupt</button>` : ""}
             ${ctl.live ? html`<button class="btn ${s.producer ? "chip-btn" : "white"}" type="button" data-action="add-context">${icon("addFile", 18)}Add context</button>` : ""}
-            ${s.producer && ctl.live ? html`<button class="btn chip-btn" type="button" data-action="restyle">Restyle</button>` : ""}
-            ${ctl.live ? html`<button class="btn chip-btn" type="button" data-action="react" data-heart>${icon("heart", 18)}<span data-r="hearts">React</span></button>` : ""}
-            <button class="btn chip-btn" type="button" data-action="share">Share</button>
-            <button class="btn chip-btn" type="button" data-action="more">More</button>
+            <button class="btn chip-btn" type="button" data-action="more" aria-haspopup="dialog">${icon("more", 18)}More</button>
           </div>
         </div>
         <div class="creator-bar" data-r="creator"></div>
@@ -122,7 +124,35 @@ export function mountStudio(root, ctl) {
   const offHead = bindHeader(el);
   const offSub = bindSubscribe(el, { onChange: (st) => Object.assign(s.creator, st) });
   const player = el.querySelector("[data-player]");
+  // More: the few things that matter on the stage; everything else sits one tap further.
+  let heartsEl = null;   // the hearts odometer, while the More sheet is open
+  const openStageMore = () => {
+    const live = ctl.live && !s.ended;
+    const briefing = s.show.kind === "briefing";
+    const div = document.createElement("div");
+    div.className = "menu stage-more";
+    setHtml(div, html`
+      ${s.producer && live && !briefing ? html`
+        <button type="button" class="menu-item" data-action="restyle">${icon("restyle", 20)}Restyle the show <span class="faint">a new vibe, mid-show</span></button>` : ""}
+      ${live ? html`
+        <button type="button" class="menu-item" data-action="react" data-heart>${icon("heart", 20)}React <span class="faint">send the hosts a heart</span><span class="hearts" data-hearts aria-label="Hearts so far"></span></button>` : ""}
+      ${briefing ? "" : html`<button type="button" class="menu-item" data-action="share">${icon("share", 20)}Share</button>`}
+      ${s.producer && !briefing ? html`
+        <a class="menu-item" href="/show/${ctl.id}/stats" data-link>${icon("people", 20)}Stats <span class="faint">who listened, when they left</span></a>` : ""}
+      <button type="button" class="menu-item" data-action="everything">${icon("more", 20)}Everything else <span class="faint">downloads, transcript${s.producer ? ", wrap up, albums" : ""}</span></button>`);
+    const sheet = openSheet({ title: s.show.title || "This show", body: div, onClose: () => { heartsEl = null; } });
+    heartsEl = div.querySelector("[data-hearts]");
+    odometer(heartsEl, s.hearts);
+    const base = showActions(ctl);
+    bindActions(div, {
+      react: base.react,
+      restyle: () => { sheet.close(); base.restyle(); },
+      share: () => { sheet.close(); base.share(); },
+      everything: () => { sheet.close(); openMoreSheet(ctl); },
+    });
+  };
   const offActions = bindActions(el, showActions(ctl, {
+    more: openStageMore,
     callin: () => (ctl.canTalk ? focusCallin(el) : navigate(loginPath())),
     captions: () => {
       captionsOn = !captionsOn;
@@ -146,13 +176,27 @@ export function mountStudio(root, ctl) {
   const fx = mountStageFx(el, ctl, r);
   const offDrop = bindDrop(player, ctl);
   const offKeys = keys.scope("studio", { " ": "toggle-play", c: "callin", m: "interrupt", "?": "help" }, el);
+  let followed = "";   // the transcript line last scrolled to (see followTranscript)
   el.querySelector(".tabs").addEventListener("click", (e) => {
     const t = e.target.closest("[data-tab]");
     if (!t) return;
     tab = t.dataset.tab;
     for (const b of el.querySelectorAll("[data-tab]")) b.setAttribute("aria-selected", String(b.dataset.tab === tab));
     r.keys.delete("panel");
+    followed = "";   // a freshly opened Transcript jumps to the line being heard
   });
+
+  // The Transcript tab follows the voice: the line being heard is marked .now and kept in
+  // view, unless the reader has scrolled up to read earlier lines.
+  const followTranscript = () => {
+    const body = r.el("panel");
+    const now = body?.querySelector(".t-line.now");
+    if (!now || now.dataset.line === followed) return;
+    const away = body.scrollHeight - body.scrollTop - body.clientHeight;
+    if (followed && away > body.clientHeight * 0.6) return;
+    followed = now.dataset.line;
+    now.scrollIntoView({ block: "nearest", behavior: reduced() ? "auto" : "smooth" });
+  };
 
   const panel = (pos) => {
     if (tab === "callins") return callins(s, pos, { producer: s.producer && ctl.live });
@@ -161,15 +205,20 @@ export function mountStudio(root, ctl) {
     if (tab === "rundown") return html`<ol class="rundown">${chapters(s, pos, { rows: true })}</ol>`;
     const lines = s.heardLines(pos, 200);
     if (!lines.length) return html`<p class="empty">The transcript appears here as the hosts talk.</p>`;
-    return html`<div class="transcript">${lines.map((l) => html`
-      <p class="t-line"><span class="t-who">${l.line.speaker}</span>${renderSpoken(l.line.text, s.hostIndex(l.line.speaker) ? 0 : 1)}</p>`)}</div>`;
+    const at = s.lineAt(pos);
+    const now = at && !at.done ? `${at.seg.seq}:${at.idx}` : "";
+    return html`<div class="transcript">${lines.map((l) => {
+      const key = `${l.seg.seq}:${l.idx}`;
+      return html`
+      <p class="t-line ${key === now ? "now" : ""}" data-line="${key}"><span class="t-who">${l.line.speaker}</span><span class="t-text">${renderSpoken(l.line.text, s.hostIndex(l.line.speaker) ? 0 : 1)}</span></p>`;
+    })}</div>`;
   };
   const panelKey = (pos) => {
     if (tab === "callins") return `${tab}|${callinsKey(s, pos)}`;
     if (tab === "context") return `${tab}|${contextKey(s, pos)}`;
     if (tab === "rundown") return `${tab}|${chaptersKey(s, pos)}`;
     const at = s.lineAt(pos);
-    return `${tab}|${s.version}|${at ? at.seg.seq + ":" + at.idx : "-"}`;
+    return `${tab}|${s.version}|${at ? at.seg.seq + ":" + at.idx + (at.done ? ":done" : "") : "-"}`;
   };
 
   const tune = r.el("tunein");
@@ -212,6 +261,10 @@ export function mountStudio(root, ctl) {
       r.set("behind", behind, () => behind
         ? html`<button class="behind-pill" type="button" data-action="jump-live">${icon("jumpLive", 16)}Back to live</button>` : "");
       r.set("panel", panelKey(pos), () => panel(pos));
+      if (tab === "transcript") {
+        followTranscript();
+        transcriptTick(r.el("panel"), s, pos, { calm: reduced() });
+      }
       r.set("chaptercards", chaptersKey(s, pos), () => chapters(s, pos));
       r.set("contextgrid", contextKey(s, pos), () => contextList(s, pos, { variant: "tile" }));
     },
@@ -230,8 +283,9 @@ export function mountStudio(root, ctl) {
       const meta = [by, s.style?.label || s.show.style_label, s.show.minutes ? `about ${s.show.minutes} minutes` : ""]
         .filter(Boolean).join(" · ");
       r.set("stylemeta", meta, () => meta);
-      odometer(r.el("hearts"), s.hearts, { empty: "React" });
-      if (e.type === "react" && e.burst) floatHearts(el.querySelector("[data-heart]"), e.burst);
+      if (heartsEl?.isConnected) odometer(heartsEl, s.hearts);
+      // Others' hearts leave the React row while More is open, else the More pill itself.
+      if (e.type === "react" && e.burst) floatHearts(heartsEl?.closest("[data-heart]") || el.querySelector(".meta-pills [data-action=more]"), e.burst);
       if (e.type === "plan" || e.type === "ended") lib?.refresh();
       fx.onEvent(e);
       renderTune();

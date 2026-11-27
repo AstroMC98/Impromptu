@@ -31,12 +31,10 @@
   .host-chip .orb.face img, .orbs .orb.face img, .ptile .orb.face img { transform: scale(1.18); transform-origin: 50% 36%; }
 
   /* ---- the stage: the hosts large on their spots, inside the desktop player ------------------------- */
-  .pl-hosts {
-    --spot: 170px;
-    position: absolute; left: 0; right: 0; top: 58px; display: flex; justify-content: center; align-items: flex-start;
-    gap: 34px; padding: 8px 24px; pointer-events: none;
-  }
-  .pl-hosts:empty { display: none; }
+  /* The slot itself (position, height) is studio.css's: left 6%, right 40%, top 15%, height 34% of
+     the player. Only the sizes live here, fitted to that slot: 150 px faces on a wide laptop, 96 px
+     where the player is short (the studio's one-column breakpoint). */
+  .pl-hosts { --spot: 150px; pointer-events: none; }
   .pl-hosts .orb { width: var(--spot); height: var(--spot); }
   .pl-hosts .orb.face::before { inset: -5px; }
   .pl-hosts .orb .orb-ring { left: -16%; top: -16%; width: 132%; height: 132%; }
@@ -55,11 +53,7 @@
     position: relative; font-family: var(--f-head); font-size: 13px; font-weight: 600; letter-spacing: -.01em; color: var(--fg);
     text-shadow: 0 1px 6px rgba(0, 0, 0, .45); white-space: nowrap; max-width: calc(var(--spot) + 20px); overflow: hidden; text-overflow: ellipsis;
   }
-  @media (max-width: 1023px) { .pl-hosts { --spot: 120px; top: 54px; gap: 26px; } }
-  /* While the hosts stand at the top, the captions start under them. A stopgap for the stage
-     stream (W2 owns studio.css) to fold into its own layout. */
-  .player:has(.pl-hosts .spot) .pl-captions { top: calc(58px + var(--spot, 170px) + 72px); }
-  @media (max-width: 1023px) { .player:has(.pl-hosts .spot) .pl-captions { top: calc(54px + 120px + 66px); } }
+  @media (max-width: 1279px) { .pl-hosts { --spot: 96px; } .spot { gap: 6px; padding: 6px 6px 2px; } .spot-name { font-size: 12px; } }
 
   @media (prefers-reduced-motion: reduce) {
     .orb.face .face { transition: none; }

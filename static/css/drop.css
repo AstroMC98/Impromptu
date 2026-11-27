@@ -26,4 +26,6 @@
     .player .pl-drop { inset: 8px; padding: 16px; }
     .pl-drop-text { font-size: 19px; }
   }
+  /* a photo or file the hosts judged off-topic: they give it one line and move on */
+  .pill.tangent { background: rgba(255, 255, 255, .11); color: var(--fg-2, inherit); }
 }
