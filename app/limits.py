@@ -38,6 +38,38 @@ class TokenBucket:
         return False
 
 
+class DailyCap:
+    """At most `limit` takes per key in a rolling day: for a paid call that is worth a few
+    tries, not an afternoon of them. give_back() returns a take whose call failed."""
+
+    def __init__(self, limit: int, window: float = 86_400.0, now: Callable[[], float] = time.monotonic):
+        self.limit, self.window, self._now = limit, window, now
+        self._taken: dict[str, list[float]] = {}
+
+    def _live(self, key: str) -> list[float]:
+        t = self._now()
+        if len(self._taken) > 10_000:
+            self._taken = {k: v for k, v in self._taken.items() if v and t - v[-1] < self.window}
+        times = [x for x in self._taken.get(key, []) if t - x < self.window]
+        self._taken[key] = times
+        return times
+
+    def left(self, key: str) -> int:
+        return max(0, self.limit - len(self._live(key)))
+
+    def take(self, key: str) -> bool:
+        times = self._live(key)
+        if len(times) >= self.limit:
+            return False
+        times.append(self._now())
+        return True
+
+    def give_back(self, key: str) -> None:
+        times = self._taken.get(key)
+        if times:
+            times.pop()
+
+
 class Limiter:
     """One bucket per key (an IP, a show and IP pair), forgotten once idle."""
 
@@ -91,3 +123,8 @@ NOTES_BRIEFS = Limiter(rate=1 / 10, burst=3)
 # Undo) frees the allowance, so the allowance alone doesn't bound how often: a few tries in a
 # row, then one every three minutes.
 VOICE_MAKES = Limiter(rate=1 / 180, burst=6, ttl=6 * 3600)
+
+# Drawing a persona's face is four paid image calls (faces.py, about 16 cents): three draws of
+# one persona a day (the first, and two more if it's not them), ten draws a person a day.
+FACE_DRAWS_PER_PERSONA = DailyCap(3)
+FACE_DRAWS_PER_USER = DailyCap(10)

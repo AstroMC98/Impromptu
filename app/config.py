@@ -61,6 +61,10 @@ class Settings(BaseSettings):
     voices_per_user: int = 3              # designed and adjusted voices each person can keep
     voice_cloning: bool = False           # "your own voice" (milestones 5-6): /you/voice, POST /api/voices/own
     voice_tidy: bool = True               # daily: delete this environment's voices nobody kept
+    # Faces for your personas (faces.py): "Draw a face" draws four frames with the image model,
+    # about 16 cents a draw, capped per persona and per person per day (limits.FACE_DRAWS_*).
+    custom_faces: bool = True
+    face_model: str = "gemini-3.1-flash-image"
     # How many times a finished draft may be thrown away to fit in new input.
     max_rewrites: int = 2
 

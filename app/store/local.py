@@ -245,6 +245,19 @@ class LocalStore:
     async def get_user_file(self, uid: str, name: str) -> bytes | None:
         return await asyncio.to_thread(_read_bytes, self._udir(uid) / "files" / check_file_name(name))
 
+    # a persona's drawn face (faces.py): data_dir/faces/<uid>/<persona id>/<frame>.jpg
+    def _face_dir(self, uid: str, pid: str) -> Path:
+        return self.users.parent / "faces" / _safe(uid) / _safe(pid)
+
+    async def put_face(self, uid: str, pid: str, frame: str, data: bytes, mime: str) -> None:
+        await asyncio.to_thread(_atomic_write, self._face_dir(uid, pid) / f"{_safe(frame)}.jpg", data)
+
+    async def get_face(self, uid: str, pid: str, frame: str) -> bytes | None:
+        return await asyncio.to_thread(_read_bytes, self._face_dir(uid, pid) / f"{_safe(frame)}.jpg")
+
+    async def delete_faces(self, uid: str, pid: str) -> None:
+        await asyncio.to_thread(shutil.rmtree, self._face_dir(uid, pid), True)
+
     # ---- albums ---------------------------------------------------------------------------------
 
     async def put_album(self, album: dict) -> None:

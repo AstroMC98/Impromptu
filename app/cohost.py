@@ -95,6 +95,7 @@ def cast_cohost(wanted: HostRequest) -> Host:
         persona=wanted.persona.strip() or DEFAULT_PERSONA,
         voice=voice, gender=gender,
         likes=wanted.likes.strip(), specialties=wanted.specialties.strip(), skills=wanted.skills.strip(),
+        face=wanted.face,
     )
 
 

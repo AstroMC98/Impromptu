@@ -27,6 +27,7 @@ from __future__ import annotations
 
 import asyncio
 import datetime as dt
+import re
 import time
 
 import google.auth
@@ -38,6 +39,8 @@ from starlette.responses import RedirectResponse, Response
 
 from ..config import Settings
 from . import InsufficientCredits, check_file_name
+
+_SAFE_ID = re.compile(r"^[A-Za-z0-9_-]{1,128}$")      # uids and item ids, as local.py checks them
 
 SIGNED_URL_TTL = dt.timedelta(hours=1)
 SIGNED_URL_REUSE_SECONDS = 50 * 60
@@ -175,6 +178,28 @@ class GcpStore:
 
     async def get_user_file(self, uid: str, name: str) -> bytes | None:
         return await self._get_file(f"users/{uid}/files/{check_file_name(name)}")
+
+    # a persona's drawn face (faces.py): faces/<uid>/<persona id>/<frame>.jpg in the bucket
+    @staticmethod
+    def _face_path(uid: str, pid: str, frame: str = "") -> str:
+        """The folder of a persona's frames, or one frame's object name."""
+        if not all(_SAFE_ID.match(part) for part in (uid, pid) + ((frame,) if frame else ())):
+            raise ValueError("bad id")
+        return f"faces/{uid}/{pid}/" + (f"{frame}.jpg" if frame else "")
+
+    async def put_face(self, uid: str, pid: str, frame: str, data: bytes, mime: str) -> None:
+        await self._put_file(self._face_path(uid, pid, frame), data, mime)
+
+    async def get_face(self, uid: str, pid: str, frame: str) -> bytes | None:
+        return await self._get_file(self._face_path(uid, pid, frame))
+
+    async def delete_faces(self, uid: str, pid: str) -> None:
+        prefix = self._face_path(uid, pid)
+
+        def run() -> None:
+            for blob in self.bucket.client.list_blobs(self.bucket, prefix=prefix):
+                blob.delete()
+        await asyncio.to_thread(run)
 
     # ---- albums and subscriptions ---------------------------------------------------
 

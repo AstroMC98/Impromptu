@@ -57,7 +57,8 @@ _writer_calls = itertools.count(1)
 requests_seen: list[dict] = []
 writer_systems: list[str] = []
 config = {"lyria_fail": False, "search_json_400": False}
-counts = {"memo_briefs": 0, "memo_research": 0, "music": 0, "note_briefs": 0}
+counts = {"memo_briefs": 0, "memo_research": 0, "music": 0, "note_briefs": 0, "images": 0}
+image_prompts: list[str] = []          # what each image call asked for (a face's portrait, then its edits)
 
 BRIEF = {
     "usable": True, "reason": "", "language": "English",
@@ -169,7 +170,7 @@ SUGGESTIONS = '<div class="container"><a class="chip" href="https://www.google.c
 async def seen() -> dict:
     return {"writer_systems": writer_systems, "count": len(requests_seen),
             "live_setups": live_setups, "live_texts": live_texts, "live_tool_responses": live_tool_responses,
-            "writer_schemas": writer_schemas, "research": research_asked, **counts}
+            "writer_schemas": writer_schemas, "research": research_asked, "image_prompts": image_prompts, **counts}
 
 
 @app.post("/_crash_live")
@@ -206,6 +207,34 @@ def _grounded(question: str) -> JSONResponse:
                 ]}]},
         ],
     })
+
+
+# An 8x8 JPEG (631 bytes): what every image call draws. Pillow isn't needed to serve it.
+TINY_JPEG = base64.b64decode(
+    "/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDABQODxIPDRQSEBIXFRQYHjIhHhwcHj0sLiQySUBMS0dARkVQWnNiUFVtVkVGZIhlbXd7gYKBTmCNl4x9"
+    "lnN+gXz/2wBDARUXFx4aHjshITt8U0ZTfHx8fHx8fHx8fHx8fHx8fHx8fHx8fHx8fHx8fHx8fHx8fHx8fHx8fHx8fHx8fHx8fHz/wAARCAAIAAgD"
+    "ASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKB"
+    "kaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZ"
+    "mqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQF"
+    "BgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5"
+    "OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX"
+    "2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwCnRRRXSbH/2Q==")
+
+
+@app.post("/v1beta/models/{call}")
+async def models(call: str, req: Request):
+    """generateContent on the image model (app/faces.py draws a persona's face with it): every
+    call that asks for an IMAGE gets TINY_JPEG. Nothing else is routed here."""
+    body = await req.json()
+    requests_seen.append(body)
+    model, _, method = call.partition(":")
+    modalities = (body.get("generationConfig") or {}).get("responseModalities") or []
+    if method == "generateContent" and "IMAGE" in modalities:
+        counts["images"] += 1
+        image_prompts.append(" ".join(p.get("text", "") for c in body.get("contents", []) for p in c.get("parts", [])))
+        return JSONResponse({"candidates": [{"finishReason": "STOP", "content": {"role": "model", "parts": [
+            {"inlineData": {"mimeType": "image/jpeg", "data": base64.b64encode(TINY_JPEG).decode()}}]}}]})
+    return _error(404, f"the stub has no {method} for {model}")
 
 
 @app.post("/v1beta/interactions")
