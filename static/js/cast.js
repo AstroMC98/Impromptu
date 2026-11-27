@@ -3,6 +3,7 @@
 // your personas or the house cast, hear them, fine-tune the details).
 import { api } from "./api.js";
 import { material } from "./components.js";
+import { faceFrames, faceOf } from "./hosts.js";
 import { html, setHtml } from "./html.js";
 import { icon } from "./icons.js";
 import { bindPersonaForm, fillPersona, GENDER_LABEL, personaFields, readPersona } from "./personas.js";
@@ -14,10 +15,13 @@ import { toast } from "./util.js";
 const bits = (text) => String(text || "").split(",").map((s) => s.trim()).filter(Boolean);
 export const facts = (p) => [p.gender ? GENDER_LABEL[p.gender] : "", session.voiceFact(p.voice) || "Voice picked to fit"].filter(Boolean).join(" · ");
 
-/** A host's voice shape in their own colour. */
-export const shape = (name, size) => {
+/** A host's voice shape in their own colour, or their face when the house drew one (pass the
+ *  host record as `host`: the face is theirs when the server set it, or when they go by a
+ *  house host's name, as a persona copied from the cast does). */
+export const shape = (name, size, host = null) => {
   const c = callerColor(name || "?");
-  return html`<span class="orb" style="--a:color-mix(in oklch, ${c} 42%, #fff);--b:${c};--size:${size}px" aria-hidden="true"></span>`;
+  const face = faceOf(host);
+  return html`<span class="orb ${face ? "face" : ""}" style="--a:color-mix(in oklch, ${c} 42%, #fff);--b:${c};--size:${size}px" aria-hidden="true">${face ? faceFrames(face) : ""}</span>`;
 };
 
 /** One sample at a time: a stock voice's (static/voices/<Name>.mp3, recorded by
@@ -52,7 +56,7 @@ export function voicePlayer(changed) {
 export const onStage = (p, tag, playing = "", { blankName = "Unnamed host", blankSay = "Who are they? Give them an attitude, a quirk, a way of talking." } = {}) => html`
   ${material()}
   <span class="intro-air"><i aria-hidden="true"></i>${tag}</span>
-  <div class="pstage-who">${shape(p.name, 64)}
+  <div class="pstage-who">${shape(p.name, 64, p)}
     <span class="col grow"><strong class="pstage-name">${p.name || blankName}</strong><span class="pstage-facts">${facts(p)}</span></span>
     ${p.voice && p.voice !== "auto" ? html`<button type="button" class="round-btn pstage-hear ${playing === p.voice ? "on" : ""}" data-hear="${p.voice}"
       aria-label="${playing === p.voice ? "Stop" : `Hear ${session.voiceFact(p.voice).toLowerCase()}`}">${icon(playing === p.voice ? "pause" : "play", 18)}</button>` : ""}</div>
@@ -79,7 +83,7 @@ export function openCastSheet({ title, host, personas = [], allowAuto = false, a
   let cur = clean(host);
   const tile = (p, key) => html`
     <button type="button" class="ptile" data-cast="${key}" aria-pressed="${cur.name && cur.name === p.name && cur.persona === p.persona ? "true" : "false"}">
-      ${shape(p.name, 34)}
+      ${shape(p.name, 34, p)}
       <span class="ptile-text"><strong>${p.name}</strong><span class="ptile-say">${p.persona}</span></span>
     </button>`;
   setHtml(body, html`

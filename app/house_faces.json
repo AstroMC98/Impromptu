@@ -1,0 +1,38 @@
+[
+  {
+    "id": "neuroscientist",
+    "name": "Dr. Maya Chen",
+    "style": "dusk-flat-v1",
+    "made": "2026-11-27"
+  },
+  {
+    "id": "coach",
+    "name": "Coach Marcus Reed",
+    "style": "dusk-flat-v1",
+    "made": "2026-11-27"
+  },
+  {
+    "id": "hype-bestie",
+    "name": "Kayla Brooks",
+    "style": "dusk-flat-v1",
+    "made": "2026-11-27"
+  },
+  {
+    "id": "voice-of-reason",
+    "name": "Nia Okoro",
+    "style": "dusk-flat-v1",
+    "made": "2026-11-27"
+  },
+  {
+    "id": "historian",
+    "name": "Professor Arthur Hale",
+    "style": "dusk-flat-v1",
+    "made": "2026-11-27"
+  },
+  {
+    "id": "comedian",
+    "name": "Zoe Park",
+    "style": "dusk-flat-v1",
+    "made": "2026-11-27"
+  }
+]

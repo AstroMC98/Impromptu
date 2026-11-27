@@ -1,4 +1,68 @@
 /* Faces in the circles (W1, docs/plans/demo-upgrades.md). Rules go inside the dusk layer so
-   they share its precedence; this file is linked after dusk.css and wins on ties. */
+   they share its precedence; this file is linked after dusk.css and wins on ties.
+
+   A house host's orb carries .face and four <img> frames (hosts.js: orb, faceFrames); the one
+   with .on shows, and faceTick swaps them from --lv once a frame. The voice shape's blob
+   (.orb::before) becomes a soft ring behind the picture; it still glows with the voice.
+   Dusk's rules hold: idle is still (a face only blinks), material stays at 30-40% alpha. */
 @layer dusk {
+  .orb.face .face {
+    position: absolute; inset: 0; border-radius: 50%; overflow: hidden; transform-origin: 50% 90%;
+    background: color-mix(in oklch, var(--b) 35%, #1a1620);
+    box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .12);
+    will-change: transform;
+  }
+  .orb.face .face img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; opacity: 0; }
+  .orb.face .face img.on { opacity: 1; }
+
+  /* the ring: the blob's gradient as a thin halo just outside the picture, no turning */
+  .orb.face::before {
+    inset: -3px; border-radius: 50%; opacity: .38; animation: none;
+    background: conic-gradient(from 40deg, var(--a), var(--b), var(--a));
+    transition: opacity .3s ease, box-shadow .3s ease, scale .2s ease;
+  }
+  .orb.face.work::before { opacity: .7; }
+  .orb.face.talk::before {
+    opacity: 1; animation: none; border-radius: 50%;
+    scale: calc(1 + var(--lv, 0) * .1);
+    box-shadow: 0 0 calc(8px + var(--lv, 0) * 22px) color-mix(in oklch, var(--a) 72%, transparent);
+  }
+  /* a small circle crops to the head: the portraits are head and shoulders */
+  .host-chip .orb.face img, .orbs .orb.face img, .ptile .orb.face img { transform: scale(1.18); transform-origin: 50% 36%; }
+
+  /* ---- the stage: the hosts large on their spots, inside the desktop player ------------------------- */
+  .pl-hosts {
+    --spot: 170px;
+    position: absolute; left: 0; right: 0; top: 58px; display: flex; justify-content: center; align-items: flex-start;
+    gap: 34px; padding: 8px 24px; pointer-events: none;
+  }
+  .pl-hosts:empty { display: none; }
+  .pl-hosts .orb { width: var(--spot); height: var(--spot); }
+  .pl-hosts .orb.face::before { inset: -5px; }
+  .pl-hosts .orb .orb-ring { left: -16%; top: -16%; width: 132%; height: 132%; }
+  .spot {
+    position: relative; display: flex; flex-direction: column; align-items: center; gap: 12px; padding: 14px 10px 6px;
+    transition: opacity .45s ease, transform .45s ease;
+  }
+  .spot::before {
+    content: ""; position: absolute; left: 50%; top: 50%; width: 190%; height: 160%; translate: -50% -56%; border-radius: 50%;
+    background: radial-gradient(closest-side, rgba(255, 255, 255, .16), rgba(255, 255, 255, .05) 55%, transparent 72%);
+    opacity: 0; transition: opacity .5s ease; pointer-events: none;
+  }
+  .spot.on::before { opacity: 1; }
+  .spot.off { opacity: .55; transform: scale(.94); }
+  .spot-name {
+    position: relative; font-family: var(--f-head); font-size: 13px; font-weight: 600; letter-spacing: -.01em; color: var(--fg);
+    text-shadow: 0 1px 6px rgba(0, 0, 0, .45); white-space: nowrap; max-width: calc(var(--spot) + 20px); overflow: hidden; text-overflow: ellipsis;
+  }
+  @media (max-width: 1023px) { .pl-hosts { --spot: 120px; top: 54px; gap: 26px; } }
+  /* While the hosts stand at the top, the captions start under them. A stopgap for the stage
+     stream (W2 owns studio.css) to fold into its own layout. */
+  .player:has(.pl-hosts .spot) .pl-captions { top: calc(58px + var(--spot, 170px) + 72px); }
+  @media (max-width: 1023px) { .player:has(.pl-hosts .spot) .pl-captions { top: calc(54px + 120px + 66px); } }
+
+  @media (prefers-reduced-motion: reduce) {
+    .orb.face .face { transition: none; }
+    .spot, .spot::before { transition: none; }
+  }
 }
