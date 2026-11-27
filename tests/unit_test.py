@@ -3261,6 +3261,118 @@ def _():
     assert _public_doc({"id": "y", "hosts": []})["own_voice"] is None
 
 
+# ---- W4: drop anything on the stage + relevance (docs/plans/demo-upgrades.md) -------------------
+# Kind detection is client-side (static/js/live/drop.js); these cover the server: the photo
+# judge's JSON, what ingest() carries, and where a listener's stray photo lands.
+
+class _JudgingGemini:
+    """describe_image as the W4 stub answers it: relevance follows the file name."""
+
+    def __init__(self):
+        self.calls = []
+
+    async def describe_image(self, data, mime, name, *, topic="", chapter=""):
+        from app.llm import ImageNote
+        self.calls.append((name, topic, chapter))
+        rel = "unrelated" if "unrelated" in name else "tangent" if "tangent" in name else "on_topic"
+        return ImageNote(description=f"A photo called {name}.", relevance=rel, fit="One line, then on.")
+
+
+_PNG = bytes.fromhex("89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c489")
+
+
+@check("W4 describe_image: the photo judge answers JSON with description, relevance and fit")
+def _():
+    from app import llm
+    data = json.loads(json.dumps({"description": " A tree. ", "relevance": "Tangent", "fit": "Sideways."}))
+    assert set(prompts.IMAGE_SCHEMA["required"]) == {"description", "relevance", "fit"}
+    assert prompts.IMAGE_SCHEMA["properties"]["relevance"]["enum"] == list(llm.RELEVANCE)
+    note = llm.ImageNote(description=data["description"].strip(), relevance=data["relevance"].lower(), fit=data["fit"])
+    assert (note.description, note.relevance, str(note)) == ("A tree.", "tangent", "A tree.")
+    asked = prompts.image_input("cat.png", topic="Genesis: the first family", chapter="Cain and Abel")
+    assert 'sent in as "cat.png"' in asked and "Genesis: the first family" in asked and "Cain and Abel" in asked
+    assert "on_topic" in prompts.image_input("cat.png")       # nothing known yet: lean on-topic
+
+
+@check("W4 fake Gemini: a photo's relevance follows its name, JSON only when the schema asks")
+async def _():
+    from tests import fake_gemini
+    transport = httpx.ASGITransport(app=fake_gemini.app)
+    schema = {"type": "object", "properties": {"description": {}, "relevance": {}, "fit": {}}}
+
+    async def ask(name, with_schema=True):
+        body = {"model": "gemini-x", "system_instruction": prompts.IMAGE_SYSTEM,
+                "input": [{"type": "text", "text": prompts.image_input(name, topic="Genesis")},
+                          {"type": "image", "data": "AAAA", "mime_type": "image/png"}]}
+        if with_schema:
+            body["response_format"] = {"type": "text", "mime_type": "application/json", "schema": schema}
+        async with httpx.AsyncClient(transport=transport, base_url="http://stub") as c:
+            r = await c.post("/v1beta/interactions", json=body)
+        assert r.status_code == 200, r.text
+        return r.json()["steps"][0]["content"][0]["text"]
+
+    assert json.loads(await ask("tree.png"))["relevance"] == "on_topic"
+    assert json.loads(await ask("unrelated-cat.jpg"))["relevance"] == "unrelated"
+    assert json.loads(await ask("a tangent.webp"))["relevance"] == "tangent"
+    plain = await ask("tree.png", with_schema=False)
+    assert plain.startswith("A hand-drawn family tree")      # an old-style caller still gets prose
+
+
+@check("W4 ingest: a photo carries relevance and fit, and the show's topic and chapter reach the judge")
+async def _():
+    from app import ingest
+    g = _JudgingGemini()
+    got = await ingest.ingest("photo", caps=ingest.GUEST, gemini=g, filename="unrelated-cat.png", data=_PNG,
+                              topic="Genesis: the first family", chapter="Cain and Abel")
+    assert (got.kind, got.name, got.relevance, got.fit) == ("photo", "unrelated-cat.png", "unrelated", "One line, then on.")
+    assert got.text.startswith("A photo called unrelated-cat.png.") and "How it could come up" in got.text
+    assert g.calls == [("unrelated-cat.png", "Genesis: the first family", "Cain and Abel")]
+    plain = await ingest.ingest("text", caps=ingest.GUEST, gemini=None, text="a note")
+    assert plain.relevance == "" and plain.fit == ""      # only photos are judged
+
+
+@check("W4 gate: a listener's unrelated photo waits for the next chapter; the producer's stays now")
+def _():
+    from app.main import _context_when
+    assert _context_when("now", producer=False, relevance="unrelated") == "next"
+    assert _context_when("now", producer=True, relevance="unrelated") == "now"
+    assert _context_when("now", producer=False, relevance="tangent") == "now"
+    assert _context_when("now", producer=False, relevance="on_topic") == "now"
+    assert _context_when("background", producer=False, relevance="unrelated") == "background"
+    assert _context_when("next", producer=False, relevance="") == "next"
+
+
+@check("W4 brief: an unrelated item carries the one-warm-line note; public() shows its relevance")
+def _():
+    stray = ContextItem(id=3, kind="photo", name="cat.jpg", text="A cat.", when="next", added_by="Bob", relevance="unrelated")
+    fine = ContextItem(id=4, kind="photo", name="tree.png", text="A tree.", when="now", added_by="Bob", relevance="on_topic")
+    quiet = ContextItem(id=5, kind="photo", name="x.png", text="X.", when="background", relevance="unrelated")
+    block = prompts.format_context([stray, fine, quiet])
+    stray_line = next(l for l in block.splitlines() if l.startswith("[C3]"))
+    fine_line = next(l for l in block.splitlines() if l.startswith("[C4]"))
+    quiet_line = next(l for l in block.splitlines() if l.startswith("[C5]"))
+    assert prompts.TANGENT_NOTE in stray_line and "Bob" in stray_line
+    assert prompts.TANGENT_NOTE not in fine_line and prompts.TANGENT_NOTE not in quiet_line
+    assert "one warm line" in prompts.WRITER_LIVE_RULES
+    assert stray.public()["relevance"] == "unrelated" and "text" not in stray.public()
+    assert ContextItem(kind="text", name="n", text="t").public()["relevance"] == ""
+
+
+@check("W4 topic: the judge hears the plan's title and about, and the chapter on air")
+def _():
+    from types import SimpleNamespace
+    from app.main import _show_topic
+    plan = ShowPlan(title="Genesis", tagline="t", about="The first family.", hosts=[Host(name="Ivy", persona="", voice="Autonoe")],
+                    beats=[Beat(title="Eden", notes="", minutes=1), Beat(title="Cain and Abel", notes="", minutes=1)])
+    runner = SimpleNamespace(plan=plan, beat=1, req=SimpleNamespace(title="Draft title"))
+    assert _show_topic({"title": "Doc title"}, SimpleNamespace(runner=runner)) == ("Genesis: The first family.", "Cain and Abel")
+    runner.beat = 9
+    assert _show_topic({}, SimpleNamespace(runner=runner))[1] == "Cain and Abel"     # past the last beat: the last one
+    runner.plan = None
+    assert _show_topic({"title": "Doc title"}, SimpleNamespace(runner=runner)) == ("Doc title", "")
+    assert _show_topic({}, SimpleNamespace(runner=runner)) == ("Draft title", "")
+
+
 def main() -> int:
     width = max(len(n) for n, _, _ in RESULTS)
     for name, ok, err in RESULTS:

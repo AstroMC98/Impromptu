@@ -246,9 +246,22 @@ async def interactions(req: Request):
     await asyncio.sleep(0.2)
     # The SDK wraps content lists in a user_input turn, so look anywhere in the input.
     parts = list(_parts(body.get("input")))
-    if any(p["type"] == "image" for p in parts):
-        return _reply("A hand-drawn family tree: Adam and Eve at the top, Cain and Abel below them.")
     props = body.get("response_format", {}).get("schema", {}).get("properties", {})
+    if any(p["type"] == "image" for p in parts):
+        # A photo handed to the hosts. Its relevance follows the file name, so a test can ask
+        # for a tangent ("tangent" in the name) or a stray photo ("unrelated" in the name).
+        asked = re.search(r'sent in as "([^"]*)"', str(body.get("input", "")))
+        label = (asked.group(1) if asked else "").lower()
+        if "unrelated" in label:
+            note = {"description": "A ginger cat asleep on a radiator, one paw over its eyes.",
+                    "relevance": "unrelated", "fit": "One warm line about the cat, then back to the beat."}
+        elif "tangent" in label:
+            note = {"description": "A medieval woodcut of two brothers at a harvest altar.",
+                    "relevance": "tangent", "fit": "A sideways nod: other brothers, other altars."}
+        else:
+            note = {"description": "A hand-drawn family tree: Adam and Eve at the top, Cain and Abel below them.",
+                    "relevance": "on_topic", "fit": "Read the tree aloud when the first family comes up."}
+        return _reply(json.dumps(note) if "relevance" in props else note["description"])
 
     audio = next((p for p in parts if p["type"] == "audio"), None)
     if audio is not None and "thesis" in props:      # a voice memo, for its brief

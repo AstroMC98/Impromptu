@@ -50,6 +50,21 @@ def _log_cache(label: str, interaction) -> None:
         log.info("%s: %d of %d input tokens from the cache", label, cached, total)
 
 
+RELEVANCE = ("on_topic", "tangent", "unrelated")   # how a photo handed in relates to the show
+
+
+@dataclass
+class ImageNote:
+    """What the hosts are told about a photo: the description they talk from, how it
+    relates to the show, and one line on how it could come up."""
+    description: str
+    relevance: str = "on_topic"
+    fit: str = ""
+
+    def __str__(self) -> str:    # callers that only want the prose
+        return self.description
+
+
 @dataclass
 class _ScriptCache:
     """An explicit cache of one writer system prompt (see Gemini._script_cache)."""
@@ -389,21 +404,25 @@ class Gemini:
 
     # ---- images -------------------------------------------------------------
 
-    async def describe_image(self, data: bytes, mime: str, name: str) -> str:
-        """Turn a photo into prose the hosts can talk about. Only the text is kept."""
-        interaction = await self.client.aio.interactions.create(
-            model=self.settings.script_model,
-            system_instruction=prompts.IMAGE_SYSTEM,
-            input=[
-                {"type": "text", "text": prompts.image_input(name)},
+    async def describe_image(self, data: bytes, mime: str, name: str, *, topic: str = "",
+                             chapter: str = "") -> ImageNote:
+        """Turn a photo into prose the hosts can talk about, and say how it relates to the
+        show (on_topic / tangent / unrelated). Only the text is kept."""
+        result = await self._json_call(
+            system=prompts.IMAGE_SYSTEM,
+            user=[
+                {"type": "text", "text": prompts.image_input(name, topic=topic, chapter=chapter)},
                 {"type": "image", "data": base64.b64encode(data).decode("ascii"), "mime_type": mime},
             ],
-            generation_config={"thinking_level": self.settings.script_thinking_level},
+            schema=prompts.IMAGE_SCHEMA,
         )
-        text = (interaction.output_text or "").strip()
+        text = str(result.get("description") or "").strip()
         if not text:
             raise ModelOutputError("the photo description came back empty")
-        return text[:4000]
+        relevance = str(result.get("relevance") or "").strip().lower()
+        if relevance not in RELEVANCE:
+            relevance = "on_topic"
+        return ImageNote(description=text[:4000], relevance=relevance, fit=str(result.get("fit") or "").strip()[:300])
 
     # ---- voice memos ----------------------------------------------------------
 

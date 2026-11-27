@@ -467,6 +467,10 @@ class ContextItem(BaseModel):
     status: Literal["pending", "background", "used", "dropped"] = "pending"
     used_seq: int | None = None
     comment_id: int | None = None
+    # photos: how it relates to the show, judged when it was described
+    # (on_topic | tangent | unrelated; "" for anything not judged). A listener's unrelated
+    # item waits for the next chapter and gets one warm line (prompts.TANGENT_NOTE).
+    relevance: str = ""
     # research: the chapter it was looked up for (it waits for that chapter), and
     # what it rests on. Search suggestions are Google's chips, shown with the result.
     for_beat: int | None = None
