@@ -949,9 +949,10 @@ async def draw_persona_face(item_id: str, request: Request) -> dict:
     frames in the house style, kept at /api/faces/<uid>/<id>/<v>/<frame>.jpg, and `face` set
     on the persona. About 40 seconds. Returns the persona.
 
-    Cost: four images at roughly 4 cents each, about 16 cents a draw, so it's capped: three
-    draws of one persona a day and ten a person a day (limits.FACE_DRAWS_*). A draw that
-    fails isn't counted."""
+    Cost: four images at roughly 4 cents each, about 16 cents a draw (never more than
+    faces.MAX_CALLS images, retries included), so it's capped: three draws of one persona a
+    day and ten a person a day (limits.FACE_DRAWS_*). A draw that failed before its first
+    image call isn't counted; one that failed after is, since those calls were paid for."""
     _require_custom_faces()
     _require_origin(request)
     user = await require_user(request)
@@ -963,9 +964,10 @@ async def draw_persona_face(item_id: str, request: Request) -> dict:
     FACE_DRAWS_PER_PERSONA.take(f"{user.uid}/{item_id}")
     try:
         item = await faces_mod.make(store, gemini(), user.uid, persona)
-    except Exception:
-        FACE_DRAWS_PER_USER.give_back(user.uid)
-        FACE_DRAWS_PER_PERSONA.give_back(f"{user.uid}/{item_id}")
+    except Exception as exc:
+        if not faces_mod.counted(exc):
+            FACE_DRAWS_PER_USER.give_back(user.uid)
+            FACE_DRAWS_PER_PERSONA.give_back(f"{user.uid}/{item_id}")
         raise
     await store.put_item(user.uid, "personas", item)
     return item

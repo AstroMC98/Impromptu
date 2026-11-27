@@ -56,15 +56,31 @@ EDIT_PROMPT = ("Edit this illustration. Keep EVERYTHING identical: the same char
 # A persona of your own is described in words, which may name someone real. The picture never is.
 ORIGINAL = ("Never depict a real person; if the description names one, draw an original character "
             "with those traits.")
-RETRIES = 3
+# Four frames, and two more calls at most for passing failures: a draw never costs more than this.
+MAX_CALLS = 6
 
 
 class FaceError(Exception):
-    """Why a face can't be drawn, in words a person can act on. `status` is the HTTP code."""
+    """Why a face can't be drawn, in words a person can act on. `status` is the HTTP code;
+    `calls` is how many image calls were made before it failed (each one is paid for, so the
+    caller only hands a daily-cap take back when it's 0)."""
 
-    def __init__(self, message: str, status: int = 502):
+    def __init__(self, message: str, status: int = 502, calls: int = 0):
         super().__init__(message)
         self.status = status
+        self.calls = calls
+
+
+def counted(exc: BaseException) -> bool:
+    """Whether a failed draw still counts against the caps: it does once any image call was made."""
+    return not (isinstance(exc, FaceError) and exc.calls == 0)
+
+
+class _Budget:
+    """The image calls one draw has made, against MAX_CALLS."""
+
+    def __init__(self) -> None:
+        self.calls = 0
 
 
 # ---- the prompt -------------------------------------------------------------------------------
@@ -134,36 +150,43 @@ def square_jpeg(data: bytes, base: bytes | None = None) -> bytes:
     return out.getvalue()
 
 
-def _refusal(exc: Exception) -> FaceError:
+def _refusal(exc: Exception, calls: int) -> FaceError:
     code = getattr(exc, "code", None)
     text = str(exc).lower()
     if code == 429 or "resource_exhausted" in text or "quota" in text:
-        return FaceError("Impromptu can't draw right now (the drawing budget is used up). Try again later.", status=503)
+        return FaceError("Impromptu can't draw right now (the drawing budget is used up). Try again later.",
+                         status=503, calls=calls)
     if "safety" in text or "blocked" in text or "prohibited" in text:
-        return FaceError("Google wouldn't draw that description. Word who they are differently and try again.", status=422)
-    return FaceError("Couldn't draw the face just now. Try again in a minute.", status=502)
+        return FaceError("Google wouldn't draw that description. Word who they are differently and try again.",
+                         status=422, calls=calls)
+    return FaceError("Couldn't draw the face just now. Try again in a minute.", status=502, calls=calls)
 
 
-async def _picture(gemini, prompt: str, image: bytes | None = None) -> bytes:
-    """One image from the model, retried on a passing failure, never on the spending cap."""
-    for attempt in range(1, RETRIES + 1):
+async def _picture(gemini, prompt: str, budget: _Budget, image: bytes | None = None) -> bytes:
+    """One image from the model, retried on a passing failure while the draw's call budget
+    lasts, never on the spending cap or a refusal. Every attempt counts: it was a paid call."""
+    while True:
+        if budget.calls >= MAX_CALLS:
+            raise FaceError("Couldn't draw the face just now. Try again in a minute.", status=502, calls=budget.calls)
+        budget.calls += 1
         try:
             return await gemini.generate_image(prompt, image=image, mime=sniff_mime(image) if image else "image/jpeg")
         except Exception as exc:  # noqa: BLE001
-            refusal = _refusal(exc)
-            if refusal.status != 502 or attempt == RETRIES:
-                log.warning("drawing failed (%s): %s", attempt, str(exc)[:200])
+            refusal = _refusal(exc, budget.calls)
+            log.warning("drawing failed (call %d): %s", budget.calls, str(exc)[:200])
+            if refusal.status != 502 or budget.calls >= MAX_CALLS:
                 raise refusal from exc
-    raise AssertionError("unreachable")
 
 
 async def draw(gemini, persona: dict) -> dict[str, bytes]:
     """The four frames of a persona's face: the portrait drawn from `character(persona)`, then
-    each of EDITS made from it. Four image calls, about 40 seconds."""
-    closed = square_jpeg(await _picture(gemini, character(persona)))
+    each of EDITS made from it. Four image calls, about 40 seconds; never more than MAX_CALLS.
+    A FaceError says how many calls were made before it failed."""
+    budget = _Budget()
+    closed = square_jpeg(await _picture(gemini, character(persona), budget))
     frames = {"closed": closed}
     for frame, change in EDITS.items():
-        frames[frame] = square_jpeg(await _picture(gemini, EDIT_PROMPT.format(change=change), closed), closed)
+        frames[frame] = square_jpeg(await _picture(gemini, EDIT_PROMPT.format(change=change), budget, closed), closed)
     return frames
 
 
@@ -185,8 +208,12 @@ async def make(store, gemini, uid: str, persona: dict) -> dict:
     pid = _safe(persona.get("id", ""))
     _safe(uid)
     frames = await draw(gemini, persona)
-    for frame, data in frames.items():
-        await store.put_face(uid, pid, frame, data, sniff_mime(data))
+    try:
+        for frame, data in frames.items():
+            await store.put_face(uid, pid, frame, data, sniff_mime(data))
+    except Exception as exc:  # noqa: BLE001
+        log.warning("couldn't keep the frames of %s's persona %s: %s", uid, pid, exc)
+        raise FaceError("Couldn't keep the face just now. Try again in a minute.", calls=len(frames)) from exc
     made = int(time.time())
     log.info("drew a face for %s's persona %s", uid, pid)
     return {**persona, "face": face_url(uid, pid, made), "face_made": made, "updated_at": time.time()}

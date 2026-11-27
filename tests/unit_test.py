@@ -3514,7 +3514,60 @@ async def _():
         await faces.make(s, Capped(), "ann", _PERSONA)
         raise AssertionError("drew past the cap")
     except faces.FaceError as e:
-        assert e.status == 503
+        assert e.status == 503 and e.calls == 1
+
+
+@check("W5 faces: a draw that fails after a paid call still counts; its calls never exceed the budget")
+async def _():
+    from app import faces
+    s = LocalStore(tempfile.mkdtemp(prefix="faces-"))
+
+    class BrokenAfterOne(_Painter):
+        async def generate_image(self, prompt, image=None, mime="image/jpeg"):
+            self.prompts.append((prompt, image is not None))
+            if image is None:
+                return self.jpeg                      # the portrait comes; every edit fails
+            raise RuntimeError("503 overloaded")
+    painter = BrokenAfterOne()
+    try:
+        await faces.make(s, painter, "ann", _PERSONA)
+        raise AssertionError("made a face without its frames")
+    except faces.FaceError as e:
+        assert e.status == 502 and e.calls == faces.MAX_CALLS == len(painter.prompts)   # retries stop at the budget
+        assert faces.counted(e)                                                         # paid calls: no take back
+    assert await faces.frame(s, "ann", "p1", "closed") is None                          # nothing half-kept
+    # a failure after the first call counts even when it was the second frame's first try
+    class Flaky(_Painter):
+        async def generate_image(self, prompt, image=None, mime="image/jpeg"):
+            self.prompts.append((prompt, image is not None))
+            if len(self.prompts) == 2:
+                exc = RuntimeError("blocked by safety")
+                raise exc
+            return self.jpeg
+    try:
+        await faces.make(s, Flaky(), "ann", _PERSONA)
+        raise AssertionError("drew past a refusal")
+    except faces.FaceError as e:
+        assert e.status == 422 and e.calls == 2 and faces.counted(e)
+    # refused before any call (a bad id): the take comes back
+    try:
+        await faces.make(s, _Painter(), "ann", {**_PERSONA, "id": "../p1"})
+        raise AssertionError("drew for a bad id")
+    except faces.FaceError as e:
+        unpaid = e
+    assert unpaid.calls == 0 and not faces.counted(unpaid)
+    assert faces.counted(RuntimeError("anything else"))                                 # unknown trouble: counted
+    # the same arithmetic the endpoint does, against the caps
+    from app.limits import DailyCap
+    cap = DailyCap(3)
+    cap.take("ann/p1")
+    if not faces.counted(unpaid):
+        cap.give_back("ann/p1")
+    assert cap.left("ann/p1") == 3
+    cap.take("ann/p1")
+    if not faces.counted(RuntimeError("after a paid call")):
+        cap.give_back("ann/p1")
+    assert cap.left("ann/p1") == 2
 
 
 @check("W5 faces: the daily cap allows three a day per persona, ten a person, and gives a failed draw back")
