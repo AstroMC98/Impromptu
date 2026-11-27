@@ -1,4 +1,85 @@
 /* Keyboard sheet, palette, presenter mode (W3, docs/plans/demo-upgrades.md). Inside the dusk
    layer; linked after dusk.css. */
 @layer dusk {
+  /* ---- the type step: 1 is the design; presenter mode steps it up ---------------------------- */
+  :root { --text-step: 1; }
+
+  /* ---- keys: the ? sheet ---------------------------------------------------------------------- */
+  .key-sheet { display: grid; grid-template-columns: 1fr; gap: 18px 28px; }
+  .key-sheet:focus { outline: none; }     /* focus lands here for screen readers; no ring around a list */
+  @media (min-width: 560px) { .key-sheet { grid-template-columns: 1fr 1fr; } .key-sheet .key-note { grid-column: 1 / -1; } }
+  .key-col-h { margin: 0 0 8px; font: 760 15px/1.1 var(--f-display); font-stretch: 94%; letter-spacing: .01em; color: var(--fg-2); text-transform: uppercase; }
+  .key-list { margin: 0; display: flex; flex-direction: column; }
+  .key-row { display: flex; align-items: center; justify-content: space-between; gap: 14px; min-height: 40px; padding: 4px 0; box-shadow: inset 0 -1px 0 var(--line); }
+  .key-row:last-child { box-shadow: none; }
+  .key-row dt { display: flex; align-items: center; gap: 4px; flex: none; }
+  .key-row dd { margin: 0; font-size: 15px; font-weight: 600; color: var(--fg); text-align: right; }
+  .key-note { margin: 4px 0 0; }
+
+  /* a key cap, the same one Explore uses (.di-keys kbd) */
+  .key-sheet kbd, .palette-foot kbd {
+    display: inline-block; min-width: 26px; padding: 5px 8px; border-radius: 8px; background: var(--bg-2);
+    box-shadow: inset 0 -1.5px 0 var(--line-2); font: 700 12px/1 var(--f-ui); color: var(--fg); text-align: center; white-space: nowrap;
+  }
+  .sheet-overlay.stage .key-sheet kbd { background: rgba(255, 255, 255, .12); box-shadow: inset 0 -1.5px 0 rgba(255, 255, 255, .2); }
+
+  /* ---- the palette: a card in the house, dark glass on the stage ---------------------------- */
+  .palette-overlay {
+    position: fixed; inset: 0; z-index: 210; display: flex; align-items: flex-start; justify-content: center;
+    padding: clamp(56px, 14vh, 140px) var(--gutter) 24px; background: var(--scrim); opacity: 0; transition: opacity .18s ease;
+  }
+  .palette-overlay.open { opacity: 1; }
+  .palette {
+    width: 100%; max-width: 560px; max-height: min(70dvh, 560px); display: flex; flex-direction: column; overflow: hidden;
+    background: var(--surface); color: var(--fg); border-radius: 20px; box-shadow: var(--shadow-float), inset 0 0 0 1px var(--line);
+    transform: translateY(-8px) scale(.985); transition: transform var(--dur-smooth, .32s) var(--spring-smooth, ease);
+  }
+  .palette-overlay.open .palette { transform: none; }
+  .palette-overlay.stage .palette {
+    background: rgba(16, 17, 24, .78); color: #fff; box-shadow: var(--shadow-float), inset 0 0 0 1px rgba(255, 255, 255, .12);
+    backdrop-filter: blur(22px) saturate(1.2); -webkit-backdrop-filter: blur(22px) saturate(1.2);
+    --bg-2: rgba(255, 255, 255, .1); --fg-2: rgba(255, 255, 255, .72); --fg-3: rgba(255, 255, 255, .55); --line: rgba(255, 255, 255, .12);
+  }
+  .palette-field { display: flex; align-items: center; gap: 12px; padding: 6px 18px 6px 20px; box-shadow: inset 0 -1px 0 var(--line); }
+  .palette-ic { color: var(--fg-3); flex: none; }
+  .palette-input {
+    flex: 1; min-width: 0; height: 54px; border: 0; background: none; outline: none; font: 600 19px/1.2 var(--f-ui); letter-spacing: -.01em; color: inherit;
+  }
+  .palette-input::placeholder { color: var(--fg-3); }
+  .palette-list { margin: 0; padding: 8px; overflow-y: auto; overscroll-behavior: contain; display: flex; flex-direction: column; gap: 2px; }
+  .palette-item {
+    display: flex; align-items: center; gap: 12px; min-height: 48px; padding: 7px 12px; border-radius: 12px; cursor: pointer;
+    color: var(--fg); transition: background .12s ease;
+  }
+  .palette-item.active { background: var(--bg-2); }
+  .palette-item-ic { width: 32px; height: 32px; flex: none; display: grid; place-items: center; border-radius: 10px; background: var(--bg-2); color: var(--fg-2); }
+  .palette-item.active .palette-item-ic { background: var(--pri); color: var(--on-pri); }
+  .palette-overlay.stage .palette-item.active .palette-item-ic { background: #fff; color: #14161D; }
+  .palette-item-text { display: flex; flex-direction: column; min-width: 0; }
+  .palette-item-label { font-size: 15.5px; font-weight: 650; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .palette-item-label mark { background: none; color: inherit; text-decoration: underline; text-decoration-color: var(--fg-3); text-decoration-thickness: 2px; text-underline-offset: 3px; }
+  .palette-item-hint { font-size: 13px; color: var(--fg-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .palette-empty { padding: 18px 12px; font-size: 15px; color: var(--fg-3); }
+  .palette-foot { margin: 0; padding: 10px 18px 12px; display: flex; align-items: center; gap: 6px; font-size: 12.5px; color: var(--fg-3); box-shadow: inset 0 1px 0 var(--line); }
+  .palette-foot kbd { margin-right: 2px; }
+  .palette-foot kbd + kbd { margin-left: -4px; }
+  @media (prefers-reduced-motion: reduce) {
+    .palette, .palette-overlay { transition: none; }
+  }
+
+  /* ---- presenter mode ------------------------------------------------------------------------- */
+  body.presenter { --text-step: 1.125; }
+  body.presenter .credits-chip, body.presenter .dev-note, body.presenter .dot-badge, body.presenter .appnav-dot { display: none !important; }
+  /* Type is set in px throughout, so the step scales the whole house; the stage is viewport-locked
+     (live.css), so there only what the room reads, the captions, steps up. */
+  :root[data-world="house"] body.presenter { zoom: var(--text-step); }
+  body.presenter .cap.now p { font-size: calc(var(--cap, 30px) * var(--text-step)); }
+  body.presenter .cap.prev p { font-size: calc(16px * var(--text-step)); }
+  :root[data-world="stage"] body.presenter .sheet-overlay .sheet, :root[data-world="stage"] body.presenter .palette { zoom: var(--text-step); }
+
+  /* the row on /you */
+  .presenter-row { padding: 6px 0 2px; }
+  .presenter-row .col { gap: 2px; }
+  .presenter-row strong { font-weight: 700; }
+  .presenter-row .small { font-weight: 500; }
 }
