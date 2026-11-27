@@ -64,7 +64,8 @@ export const onStage = (p, tag, playing = "", { blankName = "Unnamed host", blan
   ${bits(p.specialties).length || bits(p.likes).length ? html`<div class="pstage-chips">${bits(p.specialties).concat(bits(p.likes)).slice(0, 6).map((b) => html`<span>${b}</span>`)}</div>` : ""}
   ${p.context ? html`<span class="pstage-notes">${icon("lock", 13)}Has private notes</span>` : ""}`;
 
-const KEYS = ["name", "voice", "persona", "gender", "likes", "specialties", "skills", "context"];
+// face: a persona's drawn face (app/faces.py) travels with the host; the server keeps it only if it's one of yours.
+const KEYS = ["name", "voice", "persona", "gender", "likes", "specialties", "skills", "context", "face"];
 const clean = (p) => Object.fromEntries(KEYS.map((k) => [k, p?.[k] ?? (k === "voice" ? "auto" : "")]));
 
 /** Cast a host. Pick one of your personas or the house cast (they step onto the stage, and
