@@ -11,7 +11,7 @@ import { navigate } from "../router.js";
 import { loginPath, session } from "../session.js";
 import { presenterOn, setPresenter } from "../presenter.js";
 import { openPodMenu } from "../sheets.js";
-import { applyAccent, gelFor, initial } from "../theme.js";
+import { applyAccent, gelFor, houseMode, initial, setHouseMode } from "../theme.js";
 import { bindActions } from "../ui.js";
 import { fmtAgo, fmtTime, store as local, toast } from "../util.js";
 
@@ -588,6 +588,14 @@ export async function youView(root) {
             <button class="switch" type="button" role="switch" aria-checked="${presenterOn()}" aria-labelledby="presenter-label"
               aria-keyshortcuts="Shift+P" data-presenter></button>
           </div>
+          <div class="switch-row house-row">
+            <span class="col grow" id="house-label"><strong>Light or dark</strong>
+              <span class="muted small">The house follows your device unless you pick one. The stage is always dark.</span></span>
+            <span class="chips" role="group" aria-labelledby="house-label" data-house-pick>
+              ${[["", "Device"], ["light", "Light"], ["dark", "Dark"]].map(([v, label]) => html`
+                <button class="chip" type="button" data-house="${v}" aria-pressed="${houseMode() === v}">${label}</button>`)}
+            </span>
+          </div>
           <button class="btn quiet block" type="button" data-signout>${icon("signOut", 18)}Sign out</button>
         </aside>
       </div>
@@ -604,6 +612,11 @@ export async function youView(root) {
   const syncPresenter = () => presenterSwitch.setAttribute("aria-checked", String(presenterOn()));
   presenterSwitch.addEventListener("click", () => setPresenter(!presenterOn()));
   addEventListener("presenter", syncPresenter);
+  // Light or dark: the three chips stay in step with the choice (and with the palette, if it sets it).
+  const housePick = el.querySelector("[data-house-pick]");
+  const syncHouse = () => housePick.querySelectorAll("[data-house]").forEach((b) => b.setAttribute("aria-pressed", String(houseMode() === b.dataset.house)));
+  housePick.addEventListener("click", (e) => { const b = e.target.closest("[data-house]"); if (b) setHouseMode(b.dataset.house); });
+  addEventListener("house", syncHouse);
   const loadLedger = () => api.ledger().then((r) => {
     const ul = el.querySelector("[data-ledger]");
     if (!ul) return;

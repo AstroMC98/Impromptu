@@ -277,6 +277,7 @@
   .cap.now p.kinetic .w.said, .cap.now p.kinetic .w.now { opacity: 1; }
   .cap.now p.kinetic .w.now { color: inherit; background: none; }
   .cap.now { animation-name: cap-in-dusk; }
+  .cap.now.cont { animation: none; }
   @keyframes cap-in-dusk { from { opacity: 0; transform: translateY(.5em); filter: blur(4px); } }
   .cap.prev p { filter: blur(.4px); opacity: .7; }
   .cap-who { letter-spacing: .01em; }

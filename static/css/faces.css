@@ -55,6 +55,11 @@
   }
   @media (max-width: 1279px) { .pl-hosts { --spot: 96px; } .spot { gap: 6px; padding: 6px 6px 2px; } .spot-name { font-size: 12px; } }
 
+  /* ---- a co-host call: their face where their initial was, inside the pulse and the clock ----- */
+  .call-host .orb { position: relative; z-index: 1; border-radius: 50%; box-shadow: 0 14px 30px -8px rgba(0, 0, 0, .5); }
+  .call-host .orb.face::before { opacity: .5; }
+  @media (max-width: 640px) { .call-host .orb { --size: 76px; width: 76px; height: 76px; } }
+
   @media (prefers-reduced-motion: reduce) {
     .orb.face .face { transition: none; }
     .spot, .spot::before { transition: none; }

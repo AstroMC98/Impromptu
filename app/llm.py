@@ -897,6 +897,17 @@ def _reconcile_hosts(req: ShowRequest, planned: list[Host]) -> list[Host]:
             own_voice=wanted.own_voice and is_custom_voice(voice), face=wanted.face,
         ))
 
+    # A host the show cast from the house (prompts.house_cast_block), or a persona going by a
+    # house name, gets the house's designed voice and face, unless the user picked the voice.
+    from . import house
+    for i, h in enumerate(hosts):
+        wanted = req.hosts[i]
+        if wanted.voice in VOICES or is_custom_voice(wanted.voice):
+            continue
+        swapped = house.cast([h.model_dump()])[0]
+        if swapped.get("voice") != h.voice or swapped.get("face") != h.face:
+            hosts[i] = Host(**swapped)
+
     if len(hosts) == 2 and hosts[0].name.casefold() == hosts[1].name.casefold():
         hosts[1].name += " 2"
     return hosts

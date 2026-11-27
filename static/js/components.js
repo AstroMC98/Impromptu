@@ -136,7 +136,7 @@ export function captions(store, ctl, pos, { big = 30 } = {}) {
         <span class="cap-who" style="color:${label(store.hostIndex(prev.line.speaker))}">${prev.line.speaker}</span>
         <p>${renderSpoken(prev.line.text, store.hostIndex(prev.line.speaker) ? 0 : 1)}</p>
       </div>` : ""}
-    <div class="cap now" style="--cap:${size}px">
+    <div class="cap now ${piece.i ? "cont" : "enter"}" style="--cap:${size}px">
       <span class="cap-who-row">
         <span class="cap-who" style="color:${label(curHost)}">${cur.line.speaker}</span>
         ${caller ? html`<span class="pill pink">${store.isMine(caller) ? "Reading your call-in" : `Reading ${caller.name}'s call-in`}</span>`
@@ -334,7 +334,10 @@ export function lineNews(store, pos) {
 export function captionsKey(store, ctl, pos) {
   const at = store.lineAt(pos);
   const piece = at ? currentPiece(at.seg.lines[at.idx]?.text || "", at.frac ?? 1).i : 0;
-  return `${store.version}|${at ? at.seg.seq + ":" + at.idx + ":" + piece : "-"}|${statusText(store, ctl, pos)}`;
+  // Keyed by the line being heard, not by the store's version: segments arriving behind the
+  // playhead (every few seconds on a live pod, paused or not) must not redraw the words.
+  const line = at ? `${at.seg.seq}:${at.idx}:${piece}|${store.callinFor(at.seg, at.idx)?.id ?? ""}` : `-|${store.segments.length}`;
+  return `${line}|${statusText(store, ctl, pos)}`;
 }
 
 /** Detour segments that have been heard by pos. */

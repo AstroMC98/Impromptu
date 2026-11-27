@@ -3,7 +3,7 @@
 // URL sets it and is then stripped. chrome.css does the look: body.presenter hides the credits
 // chip, the dev note and the incoming-dot badge, steps --text-step up, and the house is forced
 // light the way the design system allows (data-house="light" on <html>, tokens.css).
-import { setWorld } from "./theme.js";
+import { applyHouse, setWorld } from "./theme.js";
 import { store, toast } from "./util.js";
 
 const KEY = "gp_presenter";
@@ -31,16 +31,8 @@ export function togglePresenter() {
 function apply(on) {
   const root = document.documentElement;
   document.body.classList.toggle("presenter", on);
-  if (on) {
-    if (root.dataset.house !== "light") {
-      before = root.dataset.house ?? "";
-      root.dataset.house = "light";
-    }
-  } else if (before !== null || root.dataset.house === "light") {
-    if (before) root.dataset.house = before;
-    else delete root.dataset.house;          // back to the device's light or dark setting
-    before = null;
-  }
+  if (on) root.dataset.house = "light";
+  else applyHouse();                         // back to the chosen look, or the device's
   // The browser chrome follows the page's background; theme.js repaints it on a world change.
   setWorld(root.dataset.world || "house");
 }

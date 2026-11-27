@@ -112,3 +112,34 @@ export function initial(name) {
   const s = String(name || "").trim();
   return s ? s[0].toUpperCase() : "?";
 }
+
+// ---- the house's light or dark: the device's choice unless you set one (gp_house) ----------------
+// tokens.css: data-house="light|dark" on <html> overrides prefers-color-scheme. Presenter mode
+// forces light while it's on; leaving it comes back here (presenter.js calls applyHouse).
+const HOUSE_KEY = "gp_house";
+
+export function houseMode() {
+  try { return localStorage.getItem(HOUSE_KEY) || ""; } catch { return ""; }
+}
+
+export function setHouseMode(mode) {
+  try {
+    if (mode === "light" || mode === "dark") localStorage.setItem(HOUSE_KEY, mode);
+    else localStorage.removeItem(HOUSE_KEY);
+  } catch { /* private window: the choice lasts the session */ }
+  applyHouse();
+  dispatchEvent(new Event("house"));
+}
+
+export function applyHouse() {
+  const root = document.documentElement;
+  if (document.body?.classList.contains("presenter")) return;   // presenter keeps the lights up
+  const mode = houseMode();
+  if (mode) root.dataset.house = mode;
+  else delete root.dataset.house;
+  paintChrome();
+}
+
+export function initHouse() {
+  applyHouse();
+}

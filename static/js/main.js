@@ -29,6 +29,7 @@ import { showStatsView, statsView } from "./views/stats.js";
 import { initKeys } from "./keys.js";
 import { mountPalette } from "./palette.js";
 import { initPresenter } from "./presenter.js";
+import { initHouse } from "./theme.js";
 
 function dismissBoot() {
   const boot = document.getElementById("boot");
@@ -49,6 +50,7 @@ async function boot() {
     return;
   }
   // Demo upgrades (docs/plans/demo-upgrades.md): global keys, the Ctrl+K palette, presenter mode.
+  initHouse();
   initPresenter();
   initKeys();
   mountPalette();

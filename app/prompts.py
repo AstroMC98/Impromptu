@@ -402,6 +402,16 @@ def _host_count(n: int) -> str:
     return "two hosts" if n == 2 else "one host"
 
 
+def house_cast_block(unnamed: list) -> str:
+    """When the show picks a host, it picks from the house cast (they have faces and designed
+    voices), not a name made up for the occasion. Empty when every host is named."""
+    if not unnamed:
+        return ""
+    from .catalog import CAST   # catalog imports nothing of ours; kept local so prompts stays import-light
+    lines = [f'  {c["name"]} ({c["gender"]}, voice "{c["voice"]}"): {c["persona"]}' for c in CAST]
+    return "\nHOUSE HOSTS (cast from these for any host not named above):\n" + "\n".join(lines) + "\n"
+
+
 # The creator's own line before the cold open (ShowRequest.creator), by what it does.
 OPENER_DOES = {
     ("welcome",): 'They welcome the listeners to "{show}"{line} and hand over to the hosts.',
@@ -446,8 +456,11 @@ def own_voice_rule(name: str) -> str:
 
 def planner_system(req: ShowRequest, source: str, research_beats: int = 0) -> str:
     rules = []
+    unnamed = [h for h in req.hosts if not h.name.strip() and not h.own_voice]
     for i, h in enumerate(req.hosts, start=1):
-        name = f'named "{h.name.strip()}"' if h.name.strip() else "name them to fit the style"
+        name = (f'named "{h.name.strip()}"' if h.name.strip() else
+                "one of the HOUSE HOSTS below, whoever fits the topic and style best (use their exact name, "
+                "gender, voice and persona; two hosts must be two different people)")
         if h.own_voice:
             name += ", the show's creator speaking for themselves: keep the name"
         if h.voice in VOICES:
@@ -476,7 +489,7 @@ def planner_system(req: ShowRequest, source: str, research_beats: int = 0) -> st
         minutes=req.minutes,
         # the creator in their own voice: the cold open is held to the writers' rule too
         host_rules="; ".join(rules) + "." + "".join(f" {own_voice_rule(h.name.strip() or 'That host')}"
-                                                   for h in req.hosts if h.own_voice),
+                                                   for h in req.hosts if h.own_voice) + house_cast_block(unnamed),
         voice_catalog="\n".join(f"  {k}, {VOICE_GENDER[k]}: {v}" for k, v in VOICES.items()),
         tags=" ".join(VOCAL_TAGS),
         language=req.language,

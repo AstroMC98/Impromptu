@@ -3,6 +3,7 @@
 // mute and Hang up. After hanging up it shows the episode being edited, then opens it.
 import { api } from "../api.js";
 import { avatar, loader } from "../components.js";
+import { faceOf, faceTick, orb } from "../hosts.js";
 import { startCallAudio, takeHandoff } from "../cohost/audio.js";
 import { CallController } from "../cohost/controller.js";
 import { html, setHtml } from "../html.js";
@@ -201,7 +202,12 @@ export async function cohostCallView(root, { params }) {
     version++;
     const k = `${version}`;
     r.set("badge", `${ctl.state}|${ctl.connection}|${ctl.hungUp}|${terminal}`, badge);
-    r.set("host-avatar", hostName(), () => avatar(hostName(), them.avatar, 72));
+    // Your co-host's face when they have one (a house host, or a persona with a drawn face):
+    // it mouths along with their voice (--lv below). Otherwise their initial, as before.
+    r.set("host-avatar", hostName(), () => {
+      const h = ctl.host || data.show.hosts?.[1] || null;
+      return faceOf(h) ? orb(1, "talk", 98, h) : avatar(hostName(), them.avatar, 72);
+    });
     r.set("host-name", `${hostName()}|${modeLabel()}`, () => html`${hostName()} <span class="faint">· ${modeLabel()}</span>`);
     r.set("title", data.show.title, () => data.show.title || "");
     r.set("captions", k, captions);
@@ -262,7 +268,10 @@ export async function cohostCallView(root, { params }) {
     const left = Math.ceil(ctl.left());
     r.set("left", `${left}|${ctl.wrapping}|${ctl.onAir}`, () => (!ctl.onAir || !ctl.limitS ? ""
       : ctl.wrapping ? html`<span class="pill pink">Wrapping up · ${fmtTime(left)}</span>` : `${fmtTime(left)} left`));
-    pulse.style.setProperty("--pulse", Math.min(1, ctl.player.level() * 7).toFixed(2));
+    const lv = Math.min(1, ctl.player.level() * 7);
+    pulse.style.setProperty("--pulse", lv.toFixed(2));
+    el.querySelector(".call-host .orb")?.style.setProperty("--lv", lv.toFixed(2));
+    faceTick(el);
     meter.style.setProperty("--me", ctl.mic && !ctl.mic.muted ? Math.min(1, ctl.mic.level * 9).toFixed(2) : "0");
   };
   raf = requestAnimationFrame(frame);

@@ -51,6 +51,7 @@
     background: linear-gradient(var(--glow), var(--glow)) 0 94% / calc(var(--wp, 0) * 100%) .09em no-repeat;
   }
   .cap.now { animation: cap-in var(--dur-smooth) var(--spring-smooth) both; }
+  .cap.now.cont { animation: none; }   /* a long line continues in a new piece: no re-entrance */
   /* a detour: what the producer asked sits where the previous line was */
   .cap.prev.asked .cap-who { color: var(--amber); }
   .cap.prev.asked p { color: var(--fg); font-style: italic; }
