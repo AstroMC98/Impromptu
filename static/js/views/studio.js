@@ -4,6 +4,10 @@ import {
   callins, callinsKey, captions, captionsKey, captionTick, chapterBar, chapterBarKey, chapterLabel, chapters, chaptersKey,
   contextKey, contextList, detourCue, hostChipsKey, hostOrbs, material, lineNews, liveBadge, liveBadgeKey, ownVoiceNote, showNotes,
 } from "../components.js";
+import { stageHosts } from "../hosts.js";
+import { keys } from "../keys.js";
+import { bindDrop } from "../live/drop.js";
+import { mountStageFx } from "../live/stage-fx.js";
 import { odometer, reduced } from "../motion.js";
 import { html, renderSpoken, setHtml } from "../html.js";
 import { icon, VISIBILITY_LABEL } from "../icons.js";
@@ -39,7 +43,9 @@ export function mountStudio(root, ctl) {
             <span class="row gap-s"><span data-r="badge"></span><span class="clock" data-r="clock">0:00</span></span>
             <span class="pl-chapter" data-r="chapterlabel"></span>
           </div>
+          <div class="pl-hosts" data-r="plhosts" aria-hidden="true"></div>
           <div class="pl-captions" data-r="captions" aria-label="Captions"></div>
+          <div class="pl-fx" data-fx aria-hidden="true"></div>
           <p class="sr-only" data-r="said" aria-live="polite"></p>
           <div class="pl-bottom">
             <div class="chapter-bar" data-r="chapters" aria-hidden="true"></div>
@@ -135,6 +141,11 @@ export function mountStudio(root, ctl) {
   }));
   bindCallin(el, ctl);
   const offSeek = bindSeekBar(r.el("chapters"), ctl);
+  // Hook points for the demo upgrades (docs/plans/demo-upgrades.md): each is a no-op until
+  // its stream lands. Keys name the [data-action] buttons above, so the view's own handlers run.
+  const fx = mountStageFx(el, ctl, r);
+  const offDrop = bindDrop(player, ctl);
+  const offKeys = keys.scope("studio", { " ": "toggle-play", c: "callin", m: "interrupt", "?": "help" }, el);
   el.querySelector(".tabs").addEventListener("click", (e) => {
     const t = e.target.closest("[data-tab]");
     if (!t) return;
@@ -183,7 +194,9 @@ export function mountStudio(root, ctl) {
       const lv = reduced() ? 0 : Math.min(1, (ctl.player.level?.() || 0) * 6);
       el.style.setProperty("--level", lv.toFixed(3));
       r.set("avatars", hostChipsKey(s, pos, ctl), () => hostOrbs(s, pos, ctl, 40));
-      el.querySelector(".orbs .orb.talk")?.style.setProperty("--lv", lv.toFixed(3));
+      r.set("plhosts", hostChipsKey(s, pos, ctl), () => stageHosts(s, pos, ctl));
+      for (const o of el.querySelectorAll(".orb.talk")) o.style.setProperty("--lv", lv.toFixed(3));
+      fx.frame(pos);
       r.set("chapters", chapterBarKey(s, pos), () => chapterBar(s, pos));
       const paused = !ctl.play.started || ctl.play.paused;
       r.set("play", paused, () => (paused ? icon("play", 22, 2.6) : icon("pause", 22, 3)));
@@ -219,12 +232,16 @@ export function mountStudio(root, ctl) {
       odometer(r.el("hearts"), s.hearts, { empty: "React" });
       if (e.type === "react" && e.burst) floatHearts(el.querySelector("[data-heart]"), e.burst);
       if (e.type === "plan" || e.type === "ended") lib?.refresh();
+      fx.onEvent(e);
       renderTune();
     },
     onPlay() {
       renderTune();
     },
     destroy() {
+      offKeys();
+      offDrop();
+      fx.destroy();
       offActions();
       offHead();
       offSub();

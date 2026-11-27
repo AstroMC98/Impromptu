@@ -26,6 +26,9 @@ import { yourVoiceView } from "./views/your-voice.js";
 import { stylesView } from "./views/styles.js";
 import { showView } from "./views/show.js";
 import { showStatsView, statsView } from "./views/stats.js";
+import { initKeys } from "./keys.js";
+import { mountPalette } from "./palette.js";
+import { initPresenter } from "./presenter.js";
 
 function dismissBoot() {
   const boot = document.getElementById("boot");
@@ -45,6 +48,10 @@ async function boot() {
     dismissBoot();
     return;
   }
+  // Demo upgrades (docs/plans/demo-upgrades.md): global keys, the Ctrl+K palette, presenter mode.
+  initPresenter();
+  initKeys();
+  mountPalette();
   start([
     [/^\/$/, libraryView],
     [/^\/explore$/, exploreView],
