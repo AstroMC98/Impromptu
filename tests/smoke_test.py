@@ -9,6 +9,8 @@ clock at 20x) and plays four people:
 It checks:
   - creating needs an account and credits; admins grant credits; free accounts can't create
   - personas and styles are saved per user, and a persona reaches the hosts
+  - a persona's face is drawn (four stub images) and served publicly; it rides with the host
+    into a pod, and a face that isn't the owner's is dropped
   - a persona's voice must match its gender; its private notes reach the writers, never listeners
   - albums (playlists) respect who can see them and each pod in them; tags are cleaned up
   - subscriptions to creators and albums feed a Subscriptions list with "new" badges
@@ -317,6 +319,18 @@ async def scenario(checks: dict) -> None:
             p.status_code == 200 and bad.status_code == 422 and len(personas) == 1 and styles[0]["prompt"] == "Warm, nerdy, kind."
             and (await bob_c.get("/api/personas")).json()["items"] == [])
 
+        # a persona's drawn face (app/faces.py): four stub images, served publicly; a stranger can't draw it
+        drawn = await alice_c.post(f"/api/personas/{p.json()['id']}/face", timeout=60)
+        face = drawn.json().get("face", "")
+        frame = await anon.get(f"{face}/closed.jpg")
+        checks["a persona's face is drawn and served"] = (
+            drawn.status_code == 200 and face.startswith("/api/faces/") and frame.status_code == 200
+            and frame.headers["content-type"] == "image/jpeg" and frame.content[:3] == b"\xff\xd8\xff"
+            and "public" in frame.headers.get("cache-control", "")
+            and (await anon.get(f"{face}/wink.jpg")).status_code == 404
+            and (await bob_c.post(f"/api/personas/{p.json()['id']}/face")).status_code == 404
+            and httpx.get(f"http://127.0.0.1:{FAKE_PORT}/_seen").json()["images"] == 4)
+
         # connections
         r = await alice_c.post("/api/connections", json={"email": "bob@example.com"})
         incoming = (await bob_c.get("/api/connections")).json()["incoming"]
@@ -343,15 +357,19 @@ async def scenario(checks: dict) -> None:
             and (await alice_c.post("/api/subscriptions", json={"kind": "creator", "id": alice["uid"]})).status_code == 422
             and len((await bob_c.get("/api/subscriptions")).json()["subscriptions"]) == 2)
 
-        # the main pod: visible to connections, in the public album; host 1 brings private notes
-        secret_host = {"name": "Dr. Vance", "voice": "Kore", "persona": PERSONA,
+        # the main pod: visible to connections, in the public album; host 1 brings private notes and her
+        # drawn face; host 2's face isn't one of alice's, so it's dropped
+        secret_host = {"name": "Dr. Vance", "voice": "Kore", "persona": PERSONA, "face": face,
                        "context": "SECRET_NOTE: Dr. Vance grew up in a lighthouse."}
         r = await alice_c.post("/api/shows", json={
-            "request": request(hosts=[secret_host, {"name": "Brit", "voice": "auto"}]), "live": True,
+            "request": request(hosts=[secret_host, {"name": "Brit", "voice": "auto", "face": "https://evil.example/x"}]), "live": True,
             "visibility": "connections", "template": "girl-talk",
             "album_ids": [album["id"], "not-mine"], "tags": ["Bible", "bible", "  gossip  ", "#Genesis"]})
         show_id = r.json()["id"]
         checks["going live charges credits"] = r.json()["credits"] == 98
+        pod_hosts = (await alice_c.get(f"/api/shows/{show_id}")).json()["show"]["hosts"]
+        checks["a cast persona's face reaches the pod's hosts, a forged one doesn't"] = (
+            [h.get("face", "") for h in pod_hosts] == [face, ""])
         draft = (await alice_c.post("/api/shows", json={"request": request(minutes=5), "live": False})).json()
         idle = (await alice_c.post("/api/shows", json={"request": request(), "live": True})).json()
 
