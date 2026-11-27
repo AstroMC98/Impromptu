@@ -276,19 +276,19 @@ export function fitCaption(region) {
   }
 }
 
-/** Light the words of the caption on screen; call every frame. calm: show it all at once. */
-export function captionTick(region, store, pos, { calm = false } = {}) {
-  const p = region?.querySelector(".cap.now p");
-  if (!p) return;
+/** Light the words of one element by how far through it the voice is (0..1): words are
+ *  wrapped once, then said/now classes and the current word's fill (--wp) move each frame.
+ *  Shared by the caption strip and the transcript's current line. */
+function tickWords(p, progress, { onWordify } = {}) {
   if (!p._words) {
     p._words = wordify(p);
     let acc = 0;
     p._ends = p._words.map((w) => (acc += w.classList.contains("cue") ? cueWeight(w.textContent) : wordWeight(w.textContent)));
     p._total = acc || 1;
     p.classList.add("kinetic");
-    fitCaption(region);
+    onWordify?.();
   }
-  const spoken = (calm ? 1 : pieceProgress(store, pos)) * p._total;
+  const spoken = Math.max(0, Math.min(1, progress)) * p._total;
   let now = p._ends.findIndex((e) => spoken < e);
   if (now < 0) now = p._words.length;
   if (p._now !== now) {
@@ -302,6 +302,23 @@ export function captionTick(region, store, pos, { calm = false } = {}) {
     const start = now ? p._ends[now - 1] : 0;
     p._words[now].style.setProperty("--wp", ((spoken - start) / (p._ends[now] - start)).toFixed(3));
   }
+}
+
+/** Light the words of the caption on screen; call every frame. calm: show it all at once. */
+export function captionTick(region, store, pos, { calm = false } = {}) {
+  const p = region?.querySelector(".cap.now p");
+  if (!p) return;
+  tickWords(p, calm ? 1 : pieceProgress(store, pos), { onWordify: () => fitCaption(region) });
+}
+
+/** The transcript follows the voice: the line being heard (.t-line.now, its text in
+ *  .t-text) gets the strip's said/now treatment, by how far through the whole line the
+ *  hosts are. calm: the whole line lit at once. */
+export function transcriptTick(region, store, pos, { calm = false } = {}) {
+  const p = region?.querySelector(".t-line.now .t-text");
+  if (!p) return;
+  const at = store.lineAt(pos);
+  tickWords(p, calm || !at || at.done ? 1 : at.frac ?? 1);
 }
 
 /** The line being said, for screen readers, keyed so it's announced once per line. (The
