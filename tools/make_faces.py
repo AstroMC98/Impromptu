@@ -19,7 +19,6 @@ cleanly after the frames already saved; what was done is reported.
 from __future__ import annotations
 
 import argparse
-import io
 import json
 import os
 import sys
@@ -29,23 +28,17 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-import numpy as np  # noqa: E402
 from google import genai  # noqa: E402
 from google.genai import errors, types  # noqa: E402
-from PIL import Image  # noqa: E402
 
-from app import house  # noqa: E402
+from app import faces, house  # noqa: E402
 from app.catalog import CAST, PERSONA_PRESETS_BY_ID  # noqa: E402
 
 MODEL = "gemini-3.1-flash-image"
-SIZE = 512
-QUALITY = 86
 STYLE_ID = house.FACE_STYLE
-
-# One house style for everyone. The look of each host is separate (LOOKS), the style never changes.
-STYLE = ("Illustration in soft flat vector shapes, warm dusk palette (plum, amber, rose, slate), gentle rim "
-         "light, no outlines, head and shoulders, looking slightly off camera, calm expression, plain solid "
-         "muted background, square, no text, an original fictional person.")
+# The house style, the edits and the picture work are app/faces.py's, shared with the faces people draw
+# for their own personas: ONE style for everyone.
+STYLE, EDITS, EDIT_PROMPT = faces.STYLE, faces.EDITS, faces.EDIT_PROMPT
 
 # Who they are to look at: age, hair, face, clothes. Permanent traits only; the mood is the style's.
 LOOKS = {
@@ -68,15 +61,6 @@ LOOKS = {
     "ivy": "a white woman in her late twenties, auburn hair in a loose bun, freckles, plum crewneck, head tilted a touch, curious",
     "ravi": "a South Asian man in his mid forties, neat black hair greying at the temples, rectangular glasses, slate collar under a sweater, patient",
 }
-
-# The edits, each from the closed-mouth original; the words after "Change only the face:".
-EDITS = {
-    "half": "mouth slightly open, lips parted as if mid-word, teeth just visible",
-    "open": "mouth clearly open as if saying 'ah', relaxed jaw, eyebrows a touch raised",
-    "blink": "eyes fully closed in a soft blink, mouth as in the original",
-}
-EDIT_PROMPT = ("Edit this illustration. Keep EVERYTHING identical: the same character, pose, framing, hair, clothes, "
-               "colours, background and style. Change only the face: {change}. Output the same square image.")
 
 # Debate night and the talk show first: the pods the demo opens on.
 FIRST = ["comedian", "historian", "hype-bestie"]
@@ -116,46 +100,12 @@ def _image(response) -> bytes:
     raise RuntimeError(f"no image came back ({reason}; {text[:160]!r})")
 
 
-def _square(data: bytes) -> Image.Image:
-    im = Image.open(io.BytesIO(data)).convert("RGB")
-    w, h = im.size
-    if w != h:                       # the model is asked for a square; if it strays, keep the centre
-        side = min(w, h)
-        im = im.crop(((w - side) // 2, (h - side) // 2, (w - side) // 2 + side, (h - side) // 2 + side))
-    return im.resize((SIZE, SIZE), Image.LANCZOS)
-
-
-def _corners(im: Image.Image, pad: int = 28) -> np.ndarray:
-    a = np.asarray(im, dtype=np.float32)
-    return np.concatenate([a[:pad, :pad], a[:pad, -pad:], a[-pad:, :pad], a[-pad:, -pad:]]).reshape(-1, 3).mean(0)
-
-
-def _match_tint(im: Image.Image, base: Image.Image) -> Image.Image:
-    """An edited frame with its colours shifted back onto the original's: the model drifts the
-    whole picture a touch warmer or lighter now and then, which would flash at a blink. The plain
-    background in the corners is the same in both, so the shift between them is the drift."""
-    delta = _corners(base) - _corners(im)
-    if np.abs(delta).max() < 2:
-        return im
-    return Image.fromarray(np.clip(np.asarray(im, dtype=np.float32) + delta, 0, 255).astype(np.uint8))
-
-
-def _jpeg(data: bytes, base: Image.Image | None = None) -> bytes:
-    """Any image bytes as a square 512x512 JPEG, tinted like `base` when it's an edit of it."""
-    im = _square(data)
-    if base is not None:
-        im = _match_tint(im, base)
-    out = io.BytesIO()
-    im.save(out, "JPEG", quality=QUALITY, optimize=True, progressive=True)
-    return out.getvalue()
-
-
-def _call(client: genai.Client, contents: list, base: Image.Image | None = None) -> bytes:
+def _call(client: genai.Client, contents: list, base: bytes | None = None) -> bytes:
     """One image from the model, retried on a passing failure, never on a 429."""
     cfg = types.GenerateContentConfig(response_modalities=["IMAGE"], image_config=types.ImageConfig(aspect_ratio="1:1"))
     for attempt in (1, 2, 3):
         try:
-            return _jpeg(_image(client.models.generate_content(model=MODEL, contents=contents, config=cfg)), base)
+            return faces.square_jpeg(_image(client.models.generate_content(model=MODEL, contents=contents, config=cfg)), base)
         except errors.APIError as exc:
             if exc.code == 429:
                 raise SpendingCap(str(exc)[:200]) from exc
@@ -175,14 +125,14 @@ def make_one(client: genai.Client, cast_id: str, folder: Path, redo: bool) -> in
     closed = folder / "closed.jpg"
     made = 0
     if redo or not closed.exists():
-        prompt = f"{STYLE} Portrait of {preset['name']}: {LOOKS[cast_id]}. Who they are: {preset['persona']} Mouth closed."
+        prompt = f"{STYLE} Portrait of {preset['name']}: {LOOKS[cast_id]}. Who they are: {preset['persona']} {faces.ORIGINAL} Mouth closed."
         closed.write_bytes(_call(client, [prompt]))
         made += 1
         for frame in EDITS:
             (folder / f"{frame}.jpg").unlink(missing_ok=True)     # the other frames must come from this picture
         print(f"  {cast_id}: closed", flush=True)
-    base = types.Part.from_bytes(data=closed.read_bytes(), mime_type="image/jpeg")
-    original = Image.open(closed).convert("RGB")
+    original = closed.read_bytes()
+    base = types.Part.from_bytes(data=original, mime_type="image/jpeg")
     for frame, change in EDITS.items():
         path = folder / f"{frame}.jpg"
         if path.exists():

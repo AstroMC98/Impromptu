@@ -328,7 +328,7 @@ class MemoJob:
             "request": req.model_dump(exclude={"source"}), "plan_draft": plan.model_dump(),
             "source": {"chars": len(source), "names": req.source_names},
             "title": plan.title, "tagline": plan.tagline, "about": plan.about,
-            "hosts": [h.model_dump(include={"name", "persona", "voice", "gender"}) for h in plan.hosts],
+            "hosts": [h.model_dump(include={"name", "persona", "voice", "gender", "face"}) for h in plan.hosts],
             "beats": [b.model_dump() for b in plan.beats], "minutes": req.minutes, "language": req.language,
             "accent": req.accent or accent_for(req.vibe, req.style), "vibe": req.vibe, "style": req.style,
             "style_label": req.style_label or style_label(req.vibe),

@@ -27,6 +27,21 @@ const TRAITS = [
   ["skills", "Skills", "Analogies, storytelling, gentle myth-busting"],
 ];
 const wide = () => matchMedia("(min-width: 1024px)").matches;
+
+/** Drawing a saved persona's face (app/faces.py): the button, or what's shown while the four
+ *  frames are drawn (about 40 s), or Draw again / Remove the face once they have one. Quiet
+ *  buttons: the stage's one filled pill is Edit (or Save). Returns "" when the server has it off. */
+function faceActs(p, busy = false) {
+  if (!session.options.custom_faces || !p?.id) return "";
+  if (busy) return waiting("Drawing their face… about 40 seconds", { inline: true });
+  if (p.face) {
+    return html`<button class="btn quiet block" type="button" data-face-draw="${p.id}">${icon("sparkle", 16)}Draw again</button>
+      <button class="btn link" type="button" data-face-remove="${p.id}">Remove the face</button>`;
+  }
+  return html`<button class="btn quiet block" type="button" data-face-draw="${p.id}">${icon("sparkle", 16)}Draw a face</button>
+    <p class="faint small face-note">From who they are, in the house style. Never from a photo.</p>`;
+}
+
 export async function personasView(root, { url }) {
   if (!session.signedIn) {
     navigate(loginPath("/personas"), { replace: true });
@@ -47,11 +62,12 @@ async function browser(root) {
   let picked = null;            // { kind: "mine" | "cast", id }
   let filter = "";
   let dead = false;
-  let sheetStage = null;        // the stage inside the phone sheet while it's open: { node, p, tag }
+  let sheetStage = null;        // the phone sheet while it's open: { node (its stage), acts, pick, tag }
+  const drawing = new Set();    // personas whose face is being drawn right now
   const voice = voicePlayer(() => {
     if (dead) return;
     renderStage();
-    if (sheetStage) setHtml(sheetStage.node, onStage(sheetStage.p, sheetStage.tag, voice.playing));
+    renderSheet();
   });
 
   const el = document.createElement("div");
@@ -95,8 +111,34 @@ async function browser(root) {
   const acts = (p, kind) => html`
     ${kind === "mine" ? html`<a class="btn white big block" href="/personas?edit=${encodeURIComponent(p.id)}" data-link data-morph=".pstage-sheet .pstage">${icon("edit", 18)}Edit</a>`
       : html`<a class="btn white big block" href="/personas?from=${encodeURIComponent(p.id)}" data-link data-morph=".pstage-sheet .pstage">Make ${p.name.split(" ")[0]} your own</a>`}
+    ${kind === "mine" ? faceActs(p, drawing.has(p.id)) : ""}
     ${session.options.memory ? html`<a class="btn quiet block" href="/notebook?host=${encodeURIComponent(p.name)}" data-link>${icon("note", 16)}${p.name.split(" ")[0]}'s notebook</a>` : ""}
     ${kind === "mine" ? html`<button class="btn link danger-text" type="button" data-delete="${p.id}">Delete</button>` : ""}`;
+
+  /** The face: drawn (about 40 s, the stage shows it's working), drawn again, or taken off.
+   *  The tile and the stage pick the new frames up from the persona's `face` on the next render. */
+  const swap = (item) => { mine = (mine || []).map((x) => (x.id === item.id ? item : x)); };
+  const drawFace = async (id) => {
+    if (drawing.has(id)) return;
+    drawing.add(id);
+    render();
+    try {
+      swap(await api.drawFace(id));
+    } catch (err) {
+      toast(err.message);
+    } finally {
+      drawing.delete(id);
+      render();
+    }
+  };
+  const removeFace = async (id) => {
+    try {
+      swap(await api.removeFace(id));
+      render();
+    } catch (err) {
+      toast(err.message);
+    }
+  };
 
   const remove = async (id, after) => {
     const p = (mine || []).find((x) => x.id === id);
@@ -120,6 +162,14 @@ async function browser(root) {
     setHtml($("[data-stage]"), onStage(p, picked.kind === "mine" ? "Yours" : "The cast", voice.playing));
     setHtml($("[data-acts]"), acts(p, picked.kind));
   };
+  /** The sheet on a phone follows the persona it shows: a face drawn or removed, a voice playing. */
+  const renderSheet = () => {
+    if (!sheetStage) return;
+    const p = find(sheetStage.pick);
+    if (!p) return;
+    setHtml(sheetStage.node, onStage(p, sheetStage.tag, voice.playing));
+    setHtml(sheetStage.acts, acts(p, sheetStage.pick.kind));
+  };
   const render = () => {
     if (dead) return;
     setHtml($("[data-mine]"), mine === null ? waiting() : mine.length ? html`<div class="ptile-grid">${mine.map((p) => tile(p, "mine"))}</div>`
@@ -128,6 +178,7 @@ async function browser(root) {
           <span class="ptile-text"><strong>Make your first persona</strong><span class="ptile-say">Or pick one of the cast below and make it your own.</span></span></a>`);
     setHtml($("[data-cast]"), html`${cast.filter((p) => !filter || p.gender === filter).map((p) => tile(p, "cast"))}`);
     if (mine !== null) renderStage();
+    renderSheet();
   };
 
   /** On a phone the stage comes to you: a sheet with the same card and buttons. */
@@ -136,12 +187,16 @@ async function browser(root) {
     body.className = "pstage-sheet";
     setHtml(body, html`<div class="intro-stage stage pstage">${onStage(p, kind === "mine" ? "Yours" : "The cast")}</div><div class="pstage-acts">${acts(p, kind)}</div>`);
     applyAccent(body.querySelector(".pstage"), callerColor(p.name));
-    sheetStage = { node: body.querySelector(".pstage"), p, tag: kind === "mine" ? "Yours" : "The cast" };
+    sheetStage = { node: body.querySelector(".pstage"), acts: body.querySelector(".pstage-acts"), pick: { kind, id: p.id }, tag: kind === "mine" ? "Yours" : "The cast" };
     const sheet = openSheet({ title: p.name, body, onClose: () => { sheetStage = null; voice.stop(); } });
     body.addEventListener("click", (e) => {
       const del = e.target.closest("[data-delete]");
       const hear = e.target.closest("[data-hear]");
+      const draw = e.target.closest("[data-face-draw]");
+      const unface = e.target.closest("[data-face-remove]");
       if (hear) voice.toggle(hear.dataset.hear);
+      else if (draw) drawFace(draw.dataset.faceDraw);
+      else if (unface) removeFace(unface.dataset.faceRemove);
       else if (del) remove(del.dataset.delete, () => sheet.close());
       else if (e.target.closest("a[data-link]")) sheet.close();
     });
@@ -153,9 +208,15 @@ async function browser(root) {
     const pick = t.closest("[data-pick]");
     const del = t.closest("[data-delete]");
     const hear = t.closest("[data-hear]");
+    const draw = t.closest("[data-face-draw]");
+    const unface = t.closest("[data-face-remove]");
     if (hear) {
       voice.toggle(hear.dataset.hear);
       el.querySelector("[data-hear]")?.focus({ preventScroll: true });
+    } else if (draw) {
+      drawFace(draw.dataset.faceDraw);
+    } else if (unface) {
+      removeFace(unface.dataset.faceRemove);
     } else if (f) {
       filter = f.dataset.filter;
       for (const b of el.querySelectorAll("[data-filter]")) b.setAttribute("aria-pressed", String(b === f));
@@ -259,6 +320,7 @@ async function editor(root, { id, from }) {
 
         <aside class="intro-side" aria-label="Who you're making">
           <div class="intro-stage stage pstage" data-stage></div>
+          ${id && session.options.custom_faces ? html`<div class="pstage-acts" data-face-acts aria-live="polite"></div>` : ""}
           <div class="intro-go">
             <p class="error" role="alert" data-error></p>
             <button class="btn white big block" type="submit">${id ? "Save" : "Add persona"}</button>
@@ -336,8 +398,39 @@ async function editor(root, { id, from }) {
   const renderStage = () => {
     const p = readPersona(form);
     applyAccent($("[data-stage]"), callerColor(p.name || "?"));
-    setHtml($("[data-stage]"), onStage(p, "On the mic", voice.playing));
+    setHtml($("[data-stage]"), onStage({ ...p, face: start.face || "" }, "On the mic", voice.playing));   // the face is the saved one's
     $(".starters").hidden = Boolean(p.persona);      // a starter replaces the text, so only offer them on an empty one
+  };
+  // The face of a saved persona (app/faces.py): drawn here, drawn again, or taken off; the stage shows it.
+  let drawingFace = false;
+  const renderFaceActs = () => {
+    const box = $("[data-face-acts]");
+    if (box) setHtml(box, faceActs({ id, face: start.face }, drawingFace));
+  };
+  const drawFace = async () => {
+    if (drawingFace) return;
+    drawingFace = true;
+    renderFaceActs();
+    try {
+      const item = await api.drawFace(id);
+      start.face = item.face;
+      start.face_made = item.face_made;
+    } catch (err) {
+      toast(err.message);
+    } finally {
+      drawingFace = false;
+      if (!dead) { renderFaceActs(); renderStage(); }
+    }
+  };
+  const removeFace = async () => {
+    try {
+      await api.removeFace(id);
+      start.face = "";
+      renderFaceActs();
+      renderStage();
+    } catch (err) {
+      toast(err.message);
+    }
   };
 
   el.addEventListener("input", renderStage);
@@ -346,7 +439,11 @@ async function editor(root, { id, from }) {
     const g = t.closest("[data-gender]");
     const starter = t.closest("[data-starter]");
     const hear = t.closest("[data-hear]");
-    if (hear) {
+    if (t.closest("[data-face-draw]")) {
+      drawFace();
+    } else if (t.closest("[data-face-remove]")) {
+      removeFace();
+    } else if (hear) {
       const where = hear.classList.contains("pickrow-play") ? ".pickrow-play" : ".pstage-hear";
       voice.toggle(hear.dataset.hear);
       el.querySelector(where)?.focus({ preventScroll: true });
@@ -608,6 +705,7 @@ async function editor(root, { id, from }) {
 
   renderVoices();
   renderStage();
+  renderFaceActs();
   renderStudio();
   return { unmount() { dead = true; clearInterval(ticker); voice.dispose(); offHead(); } };
 }

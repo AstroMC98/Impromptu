@@ -424,6 +424,21 @@ class Gemini:
             relevance = "on_topic"
         return ImageNote(description=text[:4000], relevance=relevance, fit=str(result.get("fit") or "").strip()[:300])
 
+    async def generate_image(self, prompt: str, image: bytes | None = None, mime: str = "image/jpeg") -> bytes:
+        """One square picture from the image model: drawn from `prompt`, or `image` edited by it
+        (faces.py). The bytes come back as the model made them, usually a 1K PNG."""
+        contents: list = [types.Part.from_bytes(data=image, mime_type=mime), prompt] if image else [prompt]
+        config = types.GenerateContentConfig(response_modalities=["IMAGE"],
+                                             image_config=types.ImageConfig(aspect_ratio="1:1"))
+        response = await self.client.aio.models.generate_content(model=self.settings.face_model, contents=contents,
+                                                                 config=config)
+        for cand in response.candidates or []:
+            for part in (cand.content.parts if cand.content else []) or []:
+                if part.inline_data and part.inline_data.data:
+                    return part.inline_data.data
+        reason = getattr(response.candidates[0], "finish_reason", "") if response.candidates else "no candidates"
+        raise ModelOutputError(f"no image came back ({reason})")
+
     # ---- voice memos ----------------------------------------------------------
 
     async def analyze_memo(self, audio: bytes, mime: str, *, creator: str, seconds: float | None = None) -> MemoBrief:
@@ -879,7 +894,7 @@ def _reconcile_hosts(req: ShowRequest, planned: list[Host]) -> list[Host]:
         hosts.append(Host(
             name=name, persona=persona, voice=voice, fallback=fallback, gender=gender,
             likes=wanted.likes.strip(), specialties=wanted.specialties.strip(), skills=wanted.skills.strip(),
-            own_voice=wanted.own_voice and is_custom_voice(voice),
+            own_voice=wanted.own_voice and is_custom_voice(voice), face=wanted.face,
         ))
 
     if len(hosts) == 2 and hosts[0].name.casefold() == hosts[1].name.casefold():

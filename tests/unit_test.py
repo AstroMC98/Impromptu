@@ -3455,6 +3455,179 @@ async def _():
         room.close()
 
 
+# ---- W5: faces for your personas (app/faces.py) -----------------------------------------------
+
+class _Painter:
+    """The image model, in memory: every call draws the stub's tiny JPEG and remembers the prompt."""
+
+    def __init__(self, fail_first=0):
+        from tests.fake_gemini import TINY_JPEG
+        self.jpeg = TINY_JPEG
+        self.prompts: list[tuple[str, bool]] = []
+        self.fail_first = fail_first
+
+    async def generate_image(self, prompt, image=None, mime="image/jpeg"):
+        self.prompts.append((prompt, image is not None))
+        if self.fail_first:
+            self.fail_first -= 1
+            raise RuntimeError("503 passing trouble")
+        return self.jpeg
+
+
+_PERSONA = {"id": "p1", "name": "Dr. Maya Reyes", "gender": "female", "voice": "Kore", "likes": "jazz",
+            "specialties": "octopuses", "persona": "A marine biologist who gets giddy about octopuses.", "context": "SECRET"}
+
+
+@check("W5 faces: drawing stores four frames in the house style and sets the persona's face")
+async def _():
+    from app import faces
+    s = LocalStore(tempfile.mkdtemp(prefix="faces-"))
+    painter = _Painter(fail_first=1)                     # one passing failure is retried, not shown
+    item = await faces.make(s, painter, "ann", _PERSONA)
+    assert item["face"].startswith("/api/faces/ann/p1/") and item["face_made"] and item["context"] == "SECRET"
+    assert len(painter.prompts) == 5 and painter.prompts[1][1] is False and all(edit for _, edit in painter.prompts[2:])
+    portrait = painter.prompts[0][0]
+    assert portrait.startswith(faces.STYLE) and "Dr. Maya Reyes, a woman" in portrait and "octopuses" in portrait
+    assert "Never depict a real person" in portrait and portrait.endswith("Mouth closed.")
+    assert [p for p, _ in painter.prompts[2:]] == [faces.EDIT_PROMPT.format(change=c) for c in faces.EDITS.values()]
+    for frame in faces.FRAMES:
+        data = await faces.frame(s, "ann", "p1", frame)
+        assert data and faces.sniff_mime(data) == "image/jpeg", frame
+    assert await faces.frame(s, "ann", "p1", "wink") is None and await faces.frame(s, "ann", "../p1", "closed") is None
+    assert await faces.frame(s, "bob", "p1", "closed") is None
+    # drawn again: a new version in the URL, so a cached old frame is never shown
+    again = await faces.make(s, painter, "ann", {**item, "face_made": item["face_made"] - 5})
+    assert again["face"].rsplit("/", 1)[0] == item["face"].rsplit("/", 1)[0]
+    # removing: the frames go, the face comes off
+    bare = await faces.remove(s, "ann", again)
+    assert "face" not in bare and "face_made" not in bare and bare["name"] == "Dr. Maya Reyes"
+    for f in faces.FRAMES:
+        assert await faces.frame(s, "ann", "p1", f) is None, f
+    await faces.forget(s, "ann", "never-drawn")          # nothing to delete is fine
+    # Google refusing: the spending cap and a safety block each say so, not "try again"
+    class Capped(_Painter):
+        async def generate_image(self, *a, **k):
+            exc = RuntimeError("RESOURCE_EXHAUSTED: quota")
+            exc.code = 429
+            raise exc
+    try:
+        await faces.make(s, Capped(), "ann", _PERSONA)
+        raise AssertionError("drew past the cap")
+    except faces.FaceError as e:
+        assert e.status == 503 and e.calls == 1
+
+
+@check("W5 faces: a draw that fails after a paid call still counts; its calls never exceed the budget")
+async def _():
+    from app import faces
+    s = LocalStore(tempfile.mkdtemp(prefix="faces-"))
+
+    class BrokenAfterOne(_Painter):
+        async def generate_image(self, prompt, image=None, mime="image/jpeg"):
+            self.prompts.append((prompt, image is not None))
+            if image is None:
+                return self.jpeg                      # the portrait comes; every edit fails
+            raise RuntimeError("503 overloaded")
+    painter = BrokenAfterOne()
+    try:
+        await faces.make(s, painter, "ann", _PERSONA)
+        raise AssertionError("made a face without its frames")
+    except faces.FaceError as e:
+        assert e.status == 502 and e.calls == faces.MAX_CALLS == len(painter.prompts)   # retries stop at the budget
+        assert faces.counted(e)                                                         # paid calls: no take back
+    assert await faces.frame(s, "ann", "p1", "closed") is None                          # nothing half-kept
+    # a failure after the first call counts even when it was the second frame's first try
+    class Flaky(_Painter):
+        async def generate_image(self, prompt, image=None, mime="image/jpeg"):
+            self.prompts.append((prompt, image is not None))
+            if len(self.prompts) == 2:
+                exc = RuntimeError("blocked by safety")
+                raise exc
+            return self.jpeg
+    try:
+        await faces.make(s, Flaky(), "ann", _PERSONA)
+        raise AssertionError("drew past a refusal")
+    except faces.FaceError as e:
+        assert e.status == 422 and e.calls == 2 and faces.counted(e)
+    # refused before any call (a bad id): the take comes back
+    try:
+        await faces.make(s, _Painter(), "ann", {**_PERSONA, "id": "../p1"})
+        raise AssertionError("drew for a bad id")
+    except faces.FaceError as e:
+        unpaid = e
+    assert unpaid.calls == 0 and not faces.counted(unpaid)
+    assert faces.counted(RuntimeError("anything else"))                                 # unknown trouble: counted
+    # the same arithmetic the endpoint does, against the caps
+    from app.limits import DailyCap
+    cap = DailyCap(3)
+    cap.take("ann/p1")
+    if not faces.counted(unpaid):
+        cap.give_back("ann/p1")
+    assert cap.left("ann/p1") == 3
+    cap.take("ann/p1")
+    if not faces.counted(RuntimeError("after a paid call")):
+        cap.give_back("ann/p1")
+    assert cap.left("ann/p1") == 2
+
+
+@check("W5 faces: the daily cap allows three a day per persona, ten a person, and gives a failed draw back")
+def _():
+    from app.limits import DailyCap
+    t = FakeTime()
+    cap = DailyCap(3, now=t)
+    assert [cap.take("ann/p1") for _ in range(4)] == [True, True, True, False] and cap.left("ann/p1") == 0
+    assert cap.take("ann/p2") and cap.left("bob/p1") == 3          # other personas and people are separate
+    cap.give_back("ann/p1")                                         # a draw that failed isn't counted
+    assert cap.take("ann/p1") and not cap.take("ann/p1")
+    t.t += 86_400 - 10
+    assert not cap.take("ann/p1")
+    t.t += 20                                                       # the day's three drop out of the window together
+    assert cap.left("ann/p1") == 3 and cap.take("ann/p1") and cap.left("ann/p1") == 2
+    user = DailyCap(10, now=t)
+    assert sum(user.take("ann") for _ in range(12)) == 10
+
+
+@check("W5 faces: a cast persona's Host carries its face; a face that isn't yours is dropped")
+async def _():
+    from app import faces
+    from app.llm import _reconcile_hosts
+    s = LocalStore(tempfile.mkdtemp(prefix="faces-"))
+    item = await faces.make(s, _Painter(), "ann", _PERSONA)
+    await s.put_item("ann", "personas", item)
+    mine = HostRequest(name="Dr. Maya Reyes", voice="Kore", persona="x", face=item["face"])
+    forged = HostRequest(name="Brit", voice="auto", face="https://evil.example/x")
+    stale = HostRequest(name="Old", voice="auto", face="/api/faces/ann/p1/1")       # an older version: gone
+    await faces.check_hosts(s, "ann", [mine, forged, stale])
+    assert (mine.face, forged.face, stale.face) == (item["face"], "", "")
+    bobs = HostRequest(name="Dr. Maya Reyes", face=item["face"])
+    await faces.check_hosts(s, "bob", [bobs])
+    assert bobs.face == ""                                                        # not bob's persona
+    req = ShowRequest(source="x", style="calm", hosts=[mine, forged], minutes=2)
+    planned = [Host(name="A", persona="p", voice="Kore"), Host(name="B", persona="q", voice="Puck")]
+    hosts = _reconcile_hosts(req, planned)
+    assert hosts[0].face == item["face"] and hosts[1].face == ""
+    assert cast_cohost(mine).face == item["face"]
+    assert hosts[0].model_dump()["face"] == item["face"]                          # reaches the plan the client gets
+    # a house host still gets the house face by name; a persona's own face wins over it
+    assert Host(name="Dr. Maya Reyes", persona="", voice="Kore").face == ""
+
+
+@check("W5 fake Gemini: an image call on the image model gets a JPEG, anything else a 404")
+async def _():
+    from tests import fake_gemini
+    transport = httpx.ASGITransport(app=fake_gemini.app)
+    body = {"contents": [{"role": "user", "parts": [{"text": "Portrait of X"}]}],
+            "generationConfig": {"responseModalities": ["IMAGE"], "imageConfig": {"aspectRatio": "1:1"}}}
+    async with httpx.AsyncClient(transport=transport, base_url="http://stub") as c:
+        r = await c.post("/v1beta/models/gemini-3.1-flash-image:generateContent", json=body)
+        assert r.status_code == 200, r.text
+        part = r.json()["candidates"][0]["content"]["parts"][0]["inlineData"]
+        import base64 as b64
+        assert part["mimeType"] == "image/jpeg" and b64.b64decode(part["data"])[:3] == b"\xff\xd8\xff"
+        assert fake_gemini.image_prompts[-1] == "Portrait of X"
+        assert (await c.post("/v1beta/models/gemini-x:generateContent", json={"contents": []})).status_code == 404
+
+
 def main() -> int:
     width = max(len(n) for n, _, _ in RESULTS)
     for name, ok, err in RESULTS:

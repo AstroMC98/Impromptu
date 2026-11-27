@@ -15,6 +15,8 @@ DELETE /api/auth/session                 sign out
 GET    /api/me    /api/me/ledger         your account, pending requests, credit history
 POST   /api/me/credits/reset             demo: top your credits back up to DEMO_RESET_CREDITS
 GET|POST /api/personas  PUT|DELETE /api/personas/{id}   your speaker personas (with private notes)
+POST|DELETE /api/personas/{id}/face      draw a persona's face from its description, or take it off (faces.py)
+GET    /api/faces/{uid}/{id}/{v}/{frame}.jpg   one frame of a drawn face: public, cacheable
 GET|POST /api/styles    PUT|DELETE /api/styles/{id}     your styles
 GET|POST /api/rulebooks PUT|DELETE /api/rulebooks/{id}  your rulebooks: named sets of hard rules
 GET    /api/voices                       your custom voices and the house ones (voices.py)
@@ -133,6 +135,7 @@ from .accounts import Accounts, User, published
 from .auth import COOKIE, SESSION_MAX_AGE, Auth, AuthError, client_ip, same_origin
 from . import stats as stats_mod
 from . import briefing
+from . import faces as faces_mod
 from . import house as house_mod
 from . import voices as voices_mod
 from . import wake as wake_mod
@@ -146,7 +149,8 @@ from .catalog import (
 from .cohost import FRAME_BYTES, CohostSession, Cohosts, cast_cohost, mic_bucket
 from .config import settings
 from .limits import (
-    COMMENT_CHARS, GUEST_CONTEXT, MEMO_UPLOADS, NAME_CHARS, NOTES_BRIEFS, PRODUCER_CONTEXT, VOICE_MAKES, WS_MESSAGE_BYTES, Limiter,
+    COMMENT_CHARS, FACE_DRAWS_PER_PERSONA, FACE_DRAWS_PER_USER, GUEST_CONTEXT, MEMO_UPLOADS, NAME_CHARS, NOTES_BRIEFS,
+    PRODUCER_CONTEXT, VOICE_MAKES, WS_MESSAGE_BYTES, Limiter,
 )
 from .llm import Gemini
 from .mixer import intro_sting
@@ -227,6 +231,11 @@ app = FastAPI(title="Impromptu", lifespan=lifespan)
 @app.exception_handler(voices_mod.VoiceError)
 async def _voice_error(_: Request, exc: voices_mod.VoiceError) -> JSONResponse:
     return JSONResponse(status_code=exc.status, content={"detail": str(exc)})
+
+
+@app.exception_handler(faces_mod.FaceError)
+async def _face_error(_: Request, exc: faces_mod.FaceError) -> JSONResponse:
+    return JSONResponse(status_code=exc.status, content={"detail": str(exc)})
 app.mount("/static", StaticFiles(directory=STATIC), name="static")
 
 
@@ -255,6 +264,13 @@ async def require_user(request: Request) -> User:
 def _require_origin(request: Request) -> None:
     if not same_origin(request.headers):
         raise HTTPException(status_code=403, detail="Cross-site request blocked.")
+
+
+async def _check_hosts(uid: str, hosts: list[HostRequest], *, lenient: bool = False) -> None:
+    """Every host on the way in: its custom voice must be the user's (voices.check_hosts, which
+    fills in the stand-in) and its face one of their personas' (faces.check_hosts), in place."""
+    await voices_mod.check_hosts(store, uid, hosts, lenient=lenient)
+    await faces_mod.check_hosts(store, uid, hosts)
 
 
 def _ip(request: Request) -> str:
@@ -703,6 +719,7 @@ async def options(request: Request) -> dict:
         "custom_voices": settings.custom_voices,      # Yours in the voice picker, and designing voices (voices.py)
         "house_voices": settings.house_voices,        # the House shelf: the house personas' designed voices
         "voice_cloning": settings.voice_cloning,      # your own voice (/you/voice)
+        "custom_faces": settings.custom_faces,        # "Draw a face" on your personas (faces.py)
         "genders": list(GENDERS),
         "presets": STYLE_PRESETS,
         "templates": [{**t, "hosts": house_mod.cast(t["hosts"])} for t in TEMPLATES],   # designed voices (house.py)
@@ -863,9 +880,9 @@ def _saved_item_routes(kind: str, model: type[BaseModel], noun: str) -> None:
                         f"{rec.get('label') or 'That voice'} is a {rec.get('gender')} voice. Pick a {data['gender']} voice, or Auto."))
                 data["gender"] = rec.get("gender") or data.get("gender", "")
         elif kind == "setups":
-            await voices_mod.check_hosts(store, uid, [HostRequest(**h) for h in data.get("hosts", [])])
+            await _check_hosts(uid, [HostRequest(**h) for h in data.get("hosts", [])])
         elif kind == "callsetups":
-            await voices_mod.check_hosts(store, uid, [HostRequest(**data["host"])])
+            await _check_hosts(uid, [HostRequest(**data["host"])])
         return data
 
     @app.get(f"/api/{kind}", name=f"list_{kind}")
@@ -904,10 +921,77 @@ def _saved_item_routes(kind: str, model: type[BaseModel], noun: str) -> None:
             await store.delete_item(user.uid, kind, item_id)
         except ValueError as exc:
             raise HTTPException(status_code=404, detail=f"No such {noun}.") from exc
+        if kind == "personas":
+            await faces_mod.forget(store, user.uid, item_id)      # its drawn face goes with it
         return {"ok": True}
 
 
 _saved_item_routes("personas", PersonaIn, "persona")
+
+
+# ---- faces for your personas (faces.py) --------------------------------------------------
+
+def _require_custom_faces() -> None:
+    if not settings.custom_faces:
+        raise HTTPException(status_code=404, detail="Drawing faces isn't switched on.")
+
+
+async def _persona(uid: str, item_id: str) -> dict:
+    persona = next((p for p in await store.list_items(uid, "personas") if p.get("id") == item_id), None)
+    if persona is None:
+        raise HTTPException(status_code=404, detail="No such persona.")
+    return persona
+
+
+@app.post("/api/personas/{item_id}/face")
+async def draw_persona_face(item_id: str, request: Request) -> dict:
+    """Draw a face for one of your personas, from its description (never from a photo): four
+    frames in the house style, kept at /api/faces/<uid>/<id>/<v>/<frame>.jpg, and `face` set
+    on the persona. About 40 seconds. Returns the persona.
+
+    Cost: four images at roughly 4 cents each, about 16 cents a draw (never more than
+    faces.MAX_CALLS images, retries included), so it's capped: three draws of one persona a
+    day and ten a person a day (limits.FACE_DRAWS_*). A draw that failed before its first
+    image call isn't counted; one that failed after is, since those calls were paid for."""
+    _require_custom_faces()
+    _require_origin(request)
+    user = await require_user(request)
+    persona = await _persona(user.uid, item_id)
+    if not FACE_DRAWS_PER_PERSONA.left(f"{user.uid}/{item_id}"):
+        raise HTTPException(status_code=429, detail="You've drawn this persona three times today. Try again tomorrow.")
+    if not FACE_DRAWS_PER_USER.take(user.uid):
+        raise HTTPException(status_code=429, detail="You've drawn ten faces today. Try again tomorrow.")
+    FACE_DRAWS_PER_PERSONA.take(f"{user.uid}/{item_id}")
+    try:
+        item = await faces_mod.make(store, gemini(), user.uid, persona)
+    except Exception as exc:
+        if not faces_mod.counted(exc):
+            FACE_DRAWS_PER_USER.give_back(user.uid)
+            FACE_DRAWS_PER_PERSONA.give_back(f"{user.uid}/{item_id}")
+        raise
+    await store.put_item(user.uid, "personas", item)
+    return item
+
+
+@app.delete("/api/personas/{item_id}/face")
+async def remove_persona_face(item_id: str, request: Request) -> dict:
+    """Take a persona's drawn face off and delete its frames. Pods already made keep theirs."""
+    _require_origin(request)
+    user = await require_user(request)
+    item = await faces_mod.remove(store, user.uid, await _persona(user.uid, item_id))
+    await store.put_item(user.uid, "personas", item)
+    return item
+
+
+@app.get("/api/faces/{uid}/{pid}/{version}/{frame}.jpg")
+async def persona_face_frame(uid: str, pid: str, version: str, frame: str) -> Response:
+    """One frame of a persona's drawn face: public, like the house faces under /static, and
+    cacheable for a day (a redraw changes <version>, so the old frames are never shown)."""
+    data = await faces_mod.frame(store, uid, pid, frame)
+    if not data:
+        raise HTTPException(status_code=404, detail="No such face.")
+    return Response(data, media_type=faces_mod.sniff_mime(data),
+                    headers={"Cache-Control": "public, max-age=86400, immutable"})
 
 
 # ---- notebooks: pages a host can draw on (notebook.py) ----------------------------------
@@ -1538,7 +1622,7 @@ async def _make_briefing(user: User, template: dict, minutes: int, tz: str, *,
     when = datetime.now(ZoneInfo(tz))
     source = briefing.compose_source(user.name, template, updates, when)
     req = briefing.request_for(template, minutes, source, len(updates))
-    await voices_mod.check_hosts(store, user.uid, req.hosts, lenient=True)
+    await _check_hosts(user.uid, req.hosts, lenient=True)
     show_id = secrets.token_urlsafe(9)
     now = time.time()
     doc = {
@@ -1567,7 +1651,7 @@ async def _make_briefing(user: User, template: dict, minutes: int, tz: str, *,
         "style": req.style,
         "style_label": req.style_label or style_label(req.vibe),
         "style_history": [],
-        "hosts": [{"name": h.name, "persona": h.persona, "voice": h.voice, "gender": h.gender} for h in req.hosts],
+        "hosts": [{"name": h.name, "persona": h.persona, "voice": h.voice, "gender": h.gender, "face": h.face} for h in req.hosts],
         "own_voice": voices_mod.label(req.hosts, None, user.name),
         "beats": [],
         "minutes": minutes,
@@ -1750,7 +1834,7 @@ async def create_briefing_template(request: Request, payload: dict = Body(...)) 
     _require_origin(request)
     user = await require_user(request)
     data = _clean_template(payload)
-    await voices_mod.check_hosts(store, user.uid, [HostRequest(**h) for h in data.get("hosts") or []])
+    await _check_hosts(user.uid, [HostRequest(**h) for h in data.get("hosts") or []])
     if len(await store.list_items(user.uid, "briefing_templates")) >= briefing.MAX_TEMPLATES:
         raise HTTPException(status_code=422, detail=f"You can keep up to {briefing.MAX_TEMPLATES} briefing templates.")
     item = {"id": secrets.token_urlsafe(8), "created_at": time.time(), **data}
@@ -1763,7 +1847,7 @@ async def update_briefing_template(template_id: str, request: Request, payload: 
     _require_origin(request)
     user = await require_user(request)
     data = _clean_template(payload)
-    await voices_mod.check_hosts(store, user.uid, [HostRequest(**h) for h in data.get("hosts") or []])
+    await _check_hosts(user.uid, [HostRequest(**h) for h in data.get("hosts") or []])
     existing = next((t for t in await store.list_items(user.uid, "briefing_templates") if t["id"] == template_id), None)
     if existing is None:
         raise HTTPException(status_code=404, detail="No such briefing template.")
@@ -1914,7 +1998,7 @@ async def extract(
 async def create_show(body: NewShow, request: Request) -> dict:
     _require_origin(request)
     user = await require_user(request)
-    await voices_mod.check_hosts(store, user.uid, body.request.hosts)
+    await _check_hosts(user.uid, body.request.hosts)
     intro = await _intro_for(user, body.use_show_intro)
     # Recorded pods, and the direction they're written to, only come from a voice
     # memo; the show's name and intro line only from the creator's saved intro.
@@ -1962,7 +2046,7 @@ async def create_show(body: NewShow, request: Request) -> dict:
         "style": req.style,
         "style_label": req.style_label or style_label(req.vibe),
         "style_history": [],
-        "hosts": [{"name": h.name, "persona": h.persona, "voice": h.voice, "gender": h.gender} for h in req.hosts],
+        "hosts": [{"name": h.name, "persona": h.persona, "voice": h.voice, "gender": h.gender, "face": h.face} for h in req.hosts],
         "own_voice": voices_mod.label(req.hosts, req.creator, user.name),
         "beats": [],
         "minutes": req.minutes,
@@ -2020,7 +2104,7 @@ async def create_cohost(body: NewCohost, request: Request) -> dict:
     _require_origin(request)
     user = await require_user(request)
     req = body.request
-    await voices_mod.check_hosts(store, user.uid, [req.host])
+    await _check_hosts(user.uid, [req.host])
     if not settings.memory_on:
         req = req.model_copy(update={"use_memory": False})
     cost = _cost(req.minutes)
@@ -2087,7 +2171,7 @@ async def create_cohost(body: NewCohost, request: Request) -> dict:
         "style_history": [],
         "hosts": [
             {"name": you, "persona": "", "voice": "", "gender": "", "you": True},
-            {"name": host.name, "persona": host.persona, "voice": host.voice, "gender": host.gender},
+            {"name": host.name, "persona": host.persona, "voice": host.voice, "gender": host.gender, "face": host.face},
         ],
         "beats": [],
         "minutes": req.minutes,
@@ -2498,7 +2582,7 @@ async def start_draft(show_id: str, request: Request) -> dict:
         req = ShowRequest(source=source, **doc["request"])
     except ValidationError as exc:
         raise HTTPException(status_code=422, detail="This draft can't be started: its source is missing.") from exc
-    await voices_mod.check_hosts(store, user.uid, req.hosts, lenient=True)
+    await _check_hosts(user.uid, req.hosts, lenient=True)
     if req.creator and (await voices_mod.own_voice(store, user.uid) or {}).get("id") != req.creator.voice:
         req = req.model_copy(update={"creator": None})
     model = _check_capacity()
@@ -2557,7 +2641,7 @@ async def create_memo(request: Request, audio: UploadFile = File(...), options: 
         opts = MemoOptions.model_validate_json(options)
     except ValidationError as exc:
         raise HTTPException(status_code=422, detail="Those memo options aren't valid.") from exc
-    await voices_mod.check_hosts(store, user.uid, opts.hosts)
+    await _check_hosts(user.uid, opts.hosts)
     cap = settings.memo_max_mb * 1024 * 1024
     data = await audio.read(cap + 1)
     if len(data) > cap:

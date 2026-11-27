@@ -31,6 +31,9 @@ class HostRequest(BaseModel):
     # themselves, and the writers keep to what the source says about them. Set by
     # voices.check_hosts from the record, never taken from the browser.
     own_voice: bool = False
+    # The face of one of the creator's own personas (faces.py): the URL prefix of its frames.
+    # Kept only if it is one of theirs (faces.check_hosts); anything else is dropped.
+    face: str = Field(default="", max_length=240)
 
 
 MAX_RULES = 8
@@ -204,6 +207,8 @@ class Organize(BaseModel):
 # ---- What a user keeps for reuse --------------------------------------------
 
 class PersonaIn(BaseModel):
+    """A saved persona, as edited. Its drawn face (`face`, `face_made`: faces.py) is kept on the
+    stored item by the face endpoints, never set from here."""
     name: str = Field(min_length=1, max_length=40)
     persona: str = Field(min_length=1, max_length=600)
     voice: str = "auto"
@@ -328,9 +333,9 @@ class Host(BaseModel):
     likes: str = ""
     specialties: str = ""
     skills: str = ""
-    # A house host's face (house.py): the URL prefix of its frames, <face>/closed.jpg and so on.
-    # Filled in by name wherever a Host is made, so it reaches the show's hosts the client gets.
-    # Blank for a persona of their own: the client draws the voice shape instead.
+    # A face: the URL prefix of its frames, <face>/closed.jpg and so on. A house host's (house.py)
+    # is filled in by name wherever a Host is made; a persona of your own with a drawn face
+    # (faces.py) brings its own on the HostRequest. Blank: the client draws the voice shape.
     face: str = ""
 
     @model_validator(mode="after")

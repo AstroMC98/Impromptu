@@ -21,6 +21,7 @@
 #   CUSTOM_VOICES          default true: people design and adjust voices (app/voices.py)
 #   VOICES_PER_USER        default 2: designed voices each person keeps (200 per Google project, shared)
 #   VOICE_CLONING          default false: "your own voice" (/you/voice)
+#   CUSTOM_FACES           default true: "Draw a face" on your personas, ~16 cents a draw (app/faces.py)
 # To change the Gemini key later:
 #   printf '%s' 'new key' | gcloud secrets versions add gemini-api-key --data-file=- --project PROJECT_ID
 # then re-run this script (Cloud Run reads :latest at deploy time).
@@ -39,6 +40,7 @@ MEMORY="${MEMORY:-4Gi}"     # the live service was raised from 2Gi to 4Gi by han
 CUSTOM_VOICES="${CUSTOM_VOICES:-true}"
 VOICES_PER_USER="${VOICES_PER_USER:-2}"
 VOICE_CLONING="${VOICE_CLONING:-false}"
+CUSTOM_FACES="${CUSTOM_FACES:-true}"
 SERVICE="podcasts"
 REPO="podcasts"
 BUCKET="${PROJECT_ID}-podcasts"
@@ -173,7 +175,7 @@ ENV_VARS+="|PUBLIC_URL=$PUBLIC_URL|WAKE_QUEUE=$WAKE_QUEUE"
 # Custom voices made here are tagged "prod", so the tidy-up never touches ones made locally
 # on the same Gemini key, and the other way round (app/voices.py).
 ENV_VARS+="|VOICE_ENV=prod"
-ENV_VARS+="|CUSTOM_VOICES=$CUSTOM_VOICES|VOICES_PER_USER=$VOICES_PER_USER|VOICE_CLONING=$VOICE_CLONING"
+ENV_VARS+="|CUSTOM_VOICES=$CUSTOM_VOICES|VOICES_PER_USER=$VOICES_PER_USER|VOICE_CLONING=$VOICE_CLONING|CUSTOM_FACES=$CUSTOM_FACES"
 g run deploy "$SERVICE" \
   --image "$IMAGE" --region "$REGION" --service-account "$RUN_SA" \
   --allow-unauthenticated --execution-environment gen2 \

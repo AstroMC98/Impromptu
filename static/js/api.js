@@ -46,6 +46,9 @@ export const api = {
   resetCredits: () => call("POST", "/api/me/credits/reset"),
   // personas and styles
   list: (kind) => call("GET", `/api/${kind}`),
+  // a persona's drawn face (app/faces.py): four frames from its description, about 40 s
+  drawFace: (personaId) => call("POST", `/api/personas/${id(personaId)}/face`),
+  removeFace: (personaId) => call("DELETE", `/api/personas/${id(personaId)}/face`),
   // custom voices (voices.js)
   voices: () => call("GET", "/api/voices"),
   designVoice: (body) => call("POST", "/api/voices", { json: body }),
