@@ -31,6 +31,7 @@ export class ShowStore {
     this.hearts = 0;
     this.burst = 0;
     this.listeners = 0;
+    this.joined = [];            // names in the last tick's `joined` (producer only)
     this.state = "planning";
     this.ended = null;
     this.saved = null;
@@ -153,6 +154,7 @@ export class ShowStore {
         break;
       case "tick":
         this.listeners = e.listeners;
+        this.joined = Array.isArray(e.joined) ? e.joined : [];   // who just joined, by name: the producer's tick only
         this._clock(e);
         this._changed(e);
         return;  // ticks don't bump the version: nothing structural changed

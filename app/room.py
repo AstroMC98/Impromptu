@@ -252,6 +252,7 @@ class ShowRoom:
         }
         self.peak_listeners = 0
         self.listener_timeline: list[list[int]] = []   # [seconds into the show, listening]
+        self._joined: list[str] = []   # signed-in listeners who joined since the last clock tick (for the producer)
         self._mp3_upto = 0          # samples encoded into the recording so far
 
         self.ended_reason: str | None = None
@@ -357,6 +358,8 @@ class ShowRoom:
         conn.join_pos = round(self.clock.live / self.rate, 1)
         self.conns[conn.id] = conn
         self.peak_listeners = max(self.peak_listeners, len(self.conns))
+        if conn.uid and not conn.producer:
+            self._joined.append(conn.name)   # anonymous listeners are counted, never named (stats.py)
         self._listening_changed()
 
     def leave(self, conn: Conn) -> None:
@@ -713,7 +716,7 @@ class ShowRoom:
                 now = time.monotonic()
                 if now - self._last_clock_broadcast >= CLOCK_BROADCAST_SECONDS:
                     self._last_clock_broadcast = now
-                    self._broadcast(json.dumps(self.clock_event()))
+                    self._broadcast_clock()
 
                 if self.ended_reason is None:
                     self._sample_listeners()
@@ -804,6 +807,20 @@ class ShowRoom:
             "playing": self.clock.playing,
             "speed": self.clock.speed,
         }
+
+    def tick_event(self, conn: Conn | None = None) -> dict:
+        """The clock tick one connection gets. The producer's also names the signed-in
+        listeners who joined since the last tick (`joined`); nobody else gets names, and
+        anonymous listeners are only ever counted, as in stats.py."""
+        ev = self.clock_event()
+        if conn is not None and conn.producer:
+            ev["joined"] = list(self._joined)
+        return ev
+
+    def _broadcast_clock(self) -> None:
+        for conn in list(self.conns.values()):
+            conn.send(json.dumps(self.tick_event(conn)))
+        self._joined.clear()   # names are told once; none pile up while no producer is watching
 
     def _beats_with_times(self) -> list[dict]:
         end = self.clock.audio_end if self.ended_reason else None

@@ -3261,6 +3261,60 @@ def _():
     assert _public_doc({"id": "y", "hosts": []})["own_voice"] is None
 
 
+# ---- W2 · the live stage (docs/plans/demo-upgrades.md): who's listening ----------------------------
+# The tick names newly joined listeners for the producer only, and only signed-in ones.
+
+@check("tick: the producer's tick names signed-in listeners who joined; everyone else gets the count only")
+async def _():
+    from app.room import Conn, ShowRoom
+
+    class Planning:
+        async def plan_show(self, *args):
+            await asyncio.sleep(3600)
+
+    class FakeWs:
+        def __init__(self):
+            self.sent = []
+
+        async def send_text(self, text):
+            self.sent.append(json.loads(text))
+
+        async def send_bytes(self, data):
+            pass
+
+        async def close(self, code=1000):
+            pass
+
+    s = LocalStore(tempfile.mkdtemp(prefix="room-tick-"))
+    doc = {"id": "tick1", "owner_uid": "ann", "vibe": None, "style_label": "", "accent": "#2F6BD0"}
+    await s.create_show(doc)
+    req = ShowRequest(source="x", style="calm", hosts=[{"name": "A"}], minutes=2)
+    room = ShowRoom(doc=doc, request=req, source="x", gemini=Planning(), settings=Settings(), store=s,
+                    on_closed=lambda _id: None, intro=_tone(2, 24_000, 0.1))   # some audio, so the room can finalize
+    try:
+        ann = Conn(FakeWs(), "producer", "Ann", "1.2.3.4", uid="ann", lid="l1")
+        cid = Conn(FakeWs(), "listener", "Cid", "1.2.3.5", uid="cid", lid="l2")
+        anon = Conn(FakeWs(), "visitor", "Visitor", "1.2.3.6", uid=None, lid="l3")
+        for c in (ann, cid, anon):
+            room.join(c, None, None)
+        room._broadcast_clock()
+        await asyncio.sleep(0.05)
+        ticks = {c: [m for m in c.ws.sent if m.get("type") == "tick"] for c in (ann, cid, anon)}
+        assert ticks[ann][-1]["listeners"] == 3 and ticks[ann][-1]["joined"] == ["Cid"], ticks[ann]   # never "Visitor"
+        assert "joined" not in ticks[cid][-1] and "joined" not in ticks[anon][-1], (ticks[cid], ticks[anon])
+        assert ticks[cid][-1]["listeners"] == 3
+        room._broadcast_clock()
+        await asyncio.sleep(0.05)
+        assert [m for m in ann.ws.sent if m.get("type") == "tick"][-1]["joined"] == []   # each name is told once
+        assert room.tick_event(cid).keys() == room.clock_event().keys()                  # a listener's tick is the plain clock
+    finally:
+        for c in (ann, cid, anon):
+            room.leave(c)
+        room.end_now("stopped")
+        await asyncio.wait_for(room.finalized.wait(), 5)
+        room.close()
+
+
 def main() -> int:
     width = max(len(n) for n, _, _ in RESULTS)
     for name, ok, err in RESULTS:
