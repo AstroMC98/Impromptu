@@ -30,8 +30,80 @@
     "made": "2026-11-27"
   },
   {
+    "id": "tech-explainer",
+    "name": "Sam Rivera",
+    "style": "dusk-flat-v1",
+    "made": "2026-11-27"
+  },
+  {
+    "id": "speaker",
+    "name": "Grace Okafor",
+    "style": "dusk-flat-v1",
+    "made": "2026-11-27"
+  },
+  {
+    "id": "money",
+    "name": "Rosa Delgado",
+    "style": "dusk-flat-v1",
+    "made": "2026-11-27"
+  },
+  {
+    "id": "pastor",
+    "name": "Pastor James Whitfield",
+    "style": "dusk-flat-v1",
+    "made": "2026-11-27"
+  },
+  {
+    "id": "detective",
+    "name": "Lena Voss",
+    "style": "dusk-flat-v1",
+    "made": "2026-11-27"
+  },
+  {
+    "id": "chef",
+    "name": "Chef Tomas Ruiz",
+    "style": "dusk-flat-v1",
+    "made": "2026-11-27"
+  },
+  {
     "id": "comedian",
     "name": "Zoe Park",
+    "style": "dusk-flat-v1",
+    "made": "2026-11-27"
+  },
+  {
+    "id": "storyteller",
+    "name": "Grandpa Walt",
+    "style": "dusk-flat-v1",
+    "made": "2026-11-27"
+  },
+  {
+    "id": "mia",
+    "name": "Mia",
+    "style": "dusk-flat-v1",
+    "made": "2026-11-27"
+  },
+  {
+    "id": "jordan",
+    "name": "Jordan",
+    "style": "dusk-flat-v1",
+    "made": "2026-11-27"
+  },
+  {
+    "id": "dre",
+    "name": "Dre",
+    "style": "dusk-flat-v1",
+    "made": "2026-11-27"
+  },
+  {
+    "id": "ivy",
+    "name": "Ivy",
+    "style": "dusk-flat-v1",
+    "made": "2026-11-27"
+  },
+  {
+    "id": "ravi",
+    "name": "Dr. Ravi Menon",
     "style": "dusk-flat-v1",
     "made": "2026-11-27"
   }
