@@ -2722,6 +2722,36 @@ async def _():
         config.settings.house_voices = was
 
 
+@check("house faces: a cast host with its four frames has a face wherever a host is made; anyone else keeps the voice shape")
+def _():
+    from app import house
+    from app.catalog import PERSONA_PRESETS, PERSONA_PRESETS_BY_ID, template_request
+    made = json.loads(house.FACES.read_text(encoding="utf-8"))
+    assert made and all(e["style"] == house.FACE_STYLE and e["id"] in PERSONA_PRESETS_BY_ID for e in made)
+    for e in made:                                   # every frame on disk: a small JPEG
+        for frame in house.FACE_FRAMES:
+            data = (house.FACES_DIR / e["id"] / f"{frame}.jpg").read_bytes()
+            assert data[:3] == bytes([0xFF, 0xD8, 0xFF]) and 4_000 < len(data) < 160_000
+        assert house.has_face(e["id"]) and house.face_for(e["name"]) == f"/static/faces/house/{e['id']}"
+    assert not house.has_face("nobody") and house.face_for("Someone Else") == "" and house.face_for("") == ""
+    zoe = "/static/faces/house/comedian"
+    assert house.face_for("Zoe Park") == zoe
+    # on the way out: the cast the client picks from, a template's hosts, a persona copied from the cast
+    cast = house.cast(PERSONA_PRESETS)
+    assert next(p for p in cast if p["name"] == "Zoe Park")["face"] == zoe
+    assert all(("face" in p) == house.has_face(p["id"]) for p in cast)
+    assert "face" not in house.cast([{"name": "Someone Else", "voice": "Kore"}])[0]
+    assert template_request("talk-show")["hosts"][0]["face"] == zoe
+    # and on every Host the show makes, however it is made: the planner, a call, a plan read back
+    assert Host(name="Zoe Park", persona="", voice="Zephyr").face == zoe
+    assert Host(name="Someone Else", persona="", voice="Kore").face == ""
+    assert Host(name="Zoe Park", persona="", voice="Zephyr", face="/x").face == "/x"
+    assert cast_cohost(HostRequest(name="Zoe Park", voice="Zephyr")).face == zoe
+    plan = ShowPlan.model_validate({"title": "t", "tagline": "", "hosts": [{"name": "Zoe Park", "persona": "", "voice": "Zephyr"},
+                                                                          {"name": "Pat", "persona": "", "voice": "Kore"}], "beats": []})
+    assert [h.face for h in plan.hosts] == [zoe, ""] and plan.model_dump()["hosts"][0]["face"] == zoe
+
+
 @check("your own voice: both recordings go to Google once, one per person, and its refusals read as plain sentences")
 async def _():
     from app import voices

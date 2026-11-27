@@ -8,6 +8,12 @@ names on Google start "house:", so neither environment's tidy-up ever deletes th
 With HOUSE_VOICES on, wherever a house persona is cast (the templates and the cast the app shows, a
 memo pod's template hosts, briefings, tools/make_pod.py) it speaks with its designed voice; its stock
 voice stays as the stand-in for calls and for a voice Google no longer has. Off, nothing changes.
+
+The house cast also has faces (upgrade 1 of docs/plans/demo-upgrades.md): tools/make_faces.py draws
+each host once in one style and saves four frames (closed, half, open, blink) at
+static/faces/house/<cast id>/, recorded in app/house_faces.json. A host whose frames exist gets
+`face`, the URL prefix of those frames, wherever house hosts are listed (cast()) and on every Host
+the show makes (models.Host fills it in by name). A persona without one keeps the voice shape.
 """
 from __future__ import annotations
 
@@ -18,6 +24,11 @@ from . import config
 
 REGISTRY = Path(__file__).with_name("house_voices.json")
 SAMPLES = Path(__file__).resolve().parent.parent / "static" / "voices" / "house"
+FACES = Path(__file__).with_name("house_faces.json")
+FACES_DIR = Path(__file__).resolve().parent.parent / "static" / "faces" / "house"
+FACES_URL = "/static/faces/house"
+FACE_FRAMES = ("closed", "half", "open", "blink")
+FACE_STYLE = "dusk-flat-v1"
 
 # Permanent traits only: age, timbre, energy, accent. Mood comes from each line's note on air.
 # Every one says General American: the accent a show is written in (craft.ENGLISH), and a
@@ -77,15 +88,46 @@ def records() -> list[dict]:
     return [record(e) for e in entries()] if enabled() else []
 
 
+def has_face(cast_id: str) -> bool:
+    """Whether this house host's four frames are on disk (the only thing that gives a host a face)."""
+    folder = FACES_DIR / cast_id
+    return bool(cast_id) and all((folder / f"{f}.jpg").exists() for f in FACE_FRAMES)
+
+
+_faces: tuple[float, dict[str, str]] = (-1.0, {})
+
+
+def faces() -> dict[str, str]:
+    """Host name -> face URL prefix, for every house host whose frames exist. The frames are
+    checked again whenever the registry changes (tools/make_faces.py writes it as it goes)."""
+    global _faces
+    try:
+        mtime = FACES.stat().st_mtime
+    except FileNotFoundError:
+        return {}
+    if mtime != _faces[0]:
+        made = json.loads(FACES.read_text(encoding="utf-8"))
+        _faces = (mtime, {e["name"]: f"{FACES_URL}/{e['id']}" for e in made if has_face(e["id"])})
+    return _faces[1]
+
+
+def face_for(name: str) -> str:
+    """The face of the house host called `name`, or "" (a persona of their own keeps the voice shape).
+    Hosts are matched by name, as cast() matches their voices: templates use the cast's own names,
+    and so does a persona copied from the cast."""
+    return faces().get(name or "", "")
+
+
 def cast(hosts: list[dict]) -> list[dict]:
-    """Hosts with each house persona's designed voice, its stock voice kept as the stand-in.
-    A host is a house persona when its name is one (templates use the personas' own names)."""
-    if not enabled():
-        return hosts
-    by_name = {e["name"]: e for e in entries()}
+    """Hosts with each house persona's face and (HOUSE_VOICES on) designed voice, its stock voice
+    kept as the stand-in. A host is a house persona when its name is one (templates use the
+    personas' own names)."""
+    by_name = {e["name"]: e for e in entries()} if enabled() else {}
     out = []
     for h in hosts:
         e = by_name.get(h.get("name", ""))
+        face = face_for(h.get("name", ""))
+        h = {**h, "face": face} if face else h
         out.append({**h, "voice": e["id"], "fallback": h.get("voice") or e["fallback"], "gender": e["gender"]} if e else h)
     return out
 

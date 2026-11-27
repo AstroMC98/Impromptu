@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from typing import Literal
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 
 # ---- What the browser sends to start a show ---------------------------------
@@ -328,6 +328,17 @@ class Host(BaseModel):
     likes: str = ""
     specialties: str = ""
     skills: str = ""
+    # A house host's face (house.py): the URL prefix of its frames, <face>/closed.jpg and so on.
+    # Filled in by name wherever a Host is made, so it reaches the show's hosts the client gets.
+    # Blank for a persona of their own: the client draws the voice shape instead.
+    face: str = ""
+
+    @model_validator(mode="after")
+    def _house_face(self) -> "Host":
+        if not self.face:
+            from . import house   # here, not at the top: house reads settings, the models don't
+            self.face = house.face_for(self.name)
+        return self
 
 
 class Beat(BaseModel):
