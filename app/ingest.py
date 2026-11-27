@@ -41,6 +41,10 @@ class Ingested:
     kind: str     # text | file | link | photo
     name: str
     text: str
+    # photos only: how it relates to the show (on_topic | tangent | unrelated; "" when not
+    # judged) and one line on how the hosts could bring it up.
+    relevance: str = ""
+    fit: str = ""
 
 
 def _looks_like_image(filename: str) -> bool:
@@ -63,7 +67,11 @@ async def ingest(
     url: str = "",
     name: str = "",
     contact: str = "",
+    topic: str = "",
+    chapter: str = "",
 ) -> Ingested:
+    """topic and chapter: what the show is about and the chapter on air, so a photo's
+    description comes with how it relates to the show (Ingested.relevance)."""
     if kind == "text":
         text = text.strip()
         if not text:
@@ -85,11 +93,14 @@ async def ingest(
                 raise SourceError("Photos need GEMINI_API_KEY to be set.")
             label = filename or "Photo"
             try:
-                description = await gemini.describe_image(data, mime, label)
+                note = await gemini.describe_image(data, mime, label, topic=topic, chapter=chapter)
             except Exception as exc:
                 log.warning("couldn't describe %s: %s", label, exc)
                 raise SourceError("The hosts couldn't make out that photo. Try another one.") from exc
-            return Ingested("photo", label, description)
+            text = note.description
+            if note.fit:
+                text += f"\n\n(How it could come up: {note.fit})"
+            return Ingested("photo", label, text, relevance=note.relevance, fit=note.fit)
         if len(data) > caps.file_bytes:
             raise SourceError(f"{filename or 'That file'} is over {caps.file_bytes // MB} MB.")
         extracted = file_to_text(filename or "file", data)

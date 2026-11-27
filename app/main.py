@@ -2703,6 +2703,28 @@ async def delete_show_intro(request: Request) -> dict:
 
 # ---- during a pod -------------------------------------------------------------------------
 
+def _show_topic(doc: dict, room) -> tuple[str, str]:
+    """What the show is about and the chapter on air right now, for judging how a photo
+    handed in relates to the show (ingest.ingest topic/chapter)."""
+    runner = room.runner
+    plan = runner.plan
+    title = (plan.title if plan else "") or doc.get("title") or runner.req.title
+    about = plan.about if plan else ""
+    chapter = ""
+    if plan and plan.beats:
+        chapter = plan.beats[min(runner.beat, len(plan.beats) - 1)].title
+    return (f"{title}: {about}" if about else title), chapter
+
+
+def _context_when(when: str, *, producer: bool, relevance: str) -> str:
+    """Where a new item lands. The producer's choice stands. A listener's item that has
+    nothing to do with the show waits for the next chapter, where the brief asks for one
+    warm line (prompts.TANGENT_NOTE) instead of a break-in."""
+    if not producer and relevance == "unrelated" and when == "now":
+        return "next"
+    return when
+
+
 @app.post("/api/shows/{show_id}/context")
 async def add_context(
     show_id: str,
@@ -2732,14 +2754,17 @@ async def add_context(
         raise HTTPException(status_code=422, detail="Unknown kind of context.")
     caps = ingest_mod.PRODUCER if producer else ingest_mod.GUEST
     data = await file.read(max(caps.file_bytes, caps.photo_bytes) + 1) if file else b""
+    topic, chapter = _show_topic(doc, room)
     try:
         got = await ingest_mod.ingest(
             kind, caps=caps, gemini=gemini_or_none(), text=text, url=url, name=name,
             filename=(file.filename if file else "") or "", data=data, contact=str(request.base_url),
+            topic=topic, chapter=chapter,
         )
         item = ContextItem(
-            kind=got.kind, name=got.name, text=got.text, when=when, cite=cite,  # type: ignore[arg-type]
-            added_by=user.name, from_creator=producer,
+            kind=got.kind, name=got.name, text=got.text, cite=cite,  # type: ignore[arg-type]
+            when=_context_when(when, producer=producer, relevance=got.relevance),  # type: ignore[arg-type]
+            relevance=got.relevance, added_by=user.name, from_creator=producer,
         )
         item, posted = room.add_context(item, role, comment=comment, caller=user.name, client_id=client_id)
     except SourceError as exc:
