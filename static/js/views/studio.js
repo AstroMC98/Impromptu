@@ -132,8 +132,9 @@ export function mountStudio(root, ctl) {
     const div = document.createElement("div");
     div.className = "menu stage-more";
     setHtml(div, html`
-      ${s.producer && live && !briefing ? html`
-        <button type="button" class="menu-item" data-action="restyle">${icon("restyle", 20)}Restyle the show <span class="faint">a new vibe, mid-show</span></button>` : ""}
+      ${s.producer && live && !briefing ? (s.state === "ending" ? html`
+        <button type="button" class="menu-item" disabled aria-disabled="true">${icon("restyle", 20)}Restyle the show <span class="faint">too late: the show is wrapping up</span></button>` : html`
+        <button type="button" class="menu-item" data-action="restyle">${icon("restyle", 20)}Restyle the show <span class="faint">a new vibe, mid-show</span></button>`) : ""}
       ${live ? html`
         <button type="button" class="menu-item" data-action="react" data-heart>${icon("heart", 20)}React <span class="faint">send the hosts a heart</span><span class="hearts" data-hearts aria-label="Hearts so far"></span></button>` : ""}
       ${briefing ? "" : html`<button type="button" class="menu-item" data-action="share">${icon("share", 20)}Share</button>`}

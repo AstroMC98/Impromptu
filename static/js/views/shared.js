@@ -23,7 +23,8 @@ export function showActions(ctl, extra = {}) {
       floatHearts(el, 1);
     },
     "add-context": () => (ctl.canTalk ? openContextSheet(ctl) : navigate(loginPath())),
-    restyle: () => openRestyleSheet(ctl),
+    restyle: () => (ctl.store.state === "ending" || ctl.store.ended
+      ? toast("The show is wrapping up, so the style stays as it is.") : openRestyleSheet(ctl)),
     interrupt: () => openInterruptSheet(ctl),
     share: () => openShareSheet(ctl),
     hosts: () => openHostsSheet(ctl),
