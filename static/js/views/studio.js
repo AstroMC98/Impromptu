@@ -4,7 +4,7 @@ import {
   callins, callinsKey, captions, captionsKey, captionTick, chapterBar, chapterBarKey, chapterLabel, chapters, chaptersKey,
   contextKey, contextList, detourCue, hostChipsKey, hostOrbs, material, lineNews, liveBadge, liveBadgeKey, ownVoiceNote, showNotes,
 } from "../components.js";
-import { stageHosts } from "../hosts.js";
+import { faceTick, stageHosts } from "../hosts.js";
 import { keys } from "../keys.js";
 import { bindDrop } from "../live/drop.js";
 import { mountStageFx } from "../live/stage-fx.js";
@@ -196,6 +196,7 @@ export function mountStudio(root, ctl) {
       r.set("avatars", hostChipsKey(s, pos, ctl), () => hostOrbs(s, pos, ctl, 40));
       r.set("plhosts", hostChipsKey(s, pos, ctl), () => stageHosts(s, pos, ctl));
       for (const o of el.querySelectorAll(".orb.talk")) o.style.setProperty("--lv", lv.toFixed(3));
+      faceTick(el);
       fx.frame(pos);
       r.set("chapters", chapterBarKey(s, pos), () => chapterBar(s, pos));
       const paused = !ctl.play.started || ctl.play.paused;

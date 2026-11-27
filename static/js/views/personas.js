@@ -88,7 +88,7 @@ async function browser(root) {
   const find = (pick) => (pick?.kind === "mine" ? (mine || []).find((p) => p.id === pick.id) : cast.find((p) => p.id === pick?.id)) || null;
   const tile = (p, kind) => html`
     <button type="button" class="ptile" data-pick="${kind}:${p.id}" aria-pressed="${picked?.kind === kind && picked.id === p.id ? "true" : "false"}">
-      ${shape(p.name, 38)}
+      ${shape(p.name, 38, p)}
       <span class="ptile-text"><strong>${p.name}</strong><span class="ptile-say">${p.persona}</span><span class="ptile-facts">${facts(p)}</span></span>
     </button>`;
 

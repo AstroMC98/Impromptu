@@ -6,6 +6,7 @@ import {
   callinLines, callinsKey, captions, captionsKey, captionTick, chapterBar, chapterBarKey, chapterLabel, detourCue, hostChips,
   hostChipsKey, lineNews, liveBadge, liveBadgeKey, material, myCallinNews,
 } from "../components.js";
+import { faceTick } from "../hosts.js";
 import { html, setHtml } from "../html.js";
 import { icon } from "../icons.js";
 import { animate, dragToDismiss, odometer, reduced } from "../motion.js";
@@ -148,6 +149,7 @@ export function mountMobile(root, ctl) {
       const lv = calm ? 0 : Math.min(1, (ctl.player.level?.() || 0) * 6);
       el.style.setProperty("--level", lv.toFixed(3));
       el.querySelector(".host-chip.talk")?.style.setProperty("--lv", lv.toFixed(3));
+      faceTick(el);
       const behind = ctl.behindLive(pos);
       r.set("behind", behind, () => behind
         ? html`<button class="behind-pill" type="button" data-action="jump-live">${icon("jumpLive", 16)}Back to live</button>` : "");

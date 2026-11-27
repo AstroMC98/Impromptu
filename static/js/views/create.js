@@ -350,7 +350,7 @@ export async function createView(root, { query }) {
   const renderHosts = () => {
     setHtml($("[data-hosts]"), html`${state.hosts.map((h, i) => html`
       <button type="button" class="ptile" data-host="${i}" aria-label="Cast host ${i + 1}${h.name ? `: ${h.name}` : ""}">
-        ${h.name ? shape(h.name, 38) : html`<span class="ptile-plus" aria-hidden="true">${icon("sparkle", 18)}</span>`}
+        ${h.name ? shape(h.name, 38, h) : html`<span class="ptile-plus" aria-hidden="true">${icon("sparkle", 18)}</span>`}
         <span class="ptile-text"><strong>${h.name || "The show decides"}</strong>
           <span class="ptile-say">${h.persona || "A host written to fit the topic and the vibe."}</span>
           <span class="ptile-facts">${[h.gender ? GENDER_LABEL[h.gender] : "", h.voice === "auto" ? "Voice picked to fit" : `${h.voice} voice`].filter(Boolean).join(" · ")}${h.context ? " · private notes" : ""}</span></span>

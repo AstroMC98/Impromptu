@@ -39,7 +39,7 @@ const VISIBILITY = [
   ["public", "Public", "globe", "Anyone can listen, free, and it's on Discover."],
 ];
 
-export async function cohostSetupView(root) {
+export async function cohostSetupView(root, { query } = {}) {
   if (!session.signedIn) {
     navigate(loginPath("/cohost"), { replace: true });
     return null;
@@ -257,7 +257,7 @@ export async function cohostSetupView(root) {
       ${material()}
       <span class="intro-air"><i aria-hidden="true"></i>Your call</span>
       <div class="cstage-top">
-        <div class="cstage-pair">${shape(you, 46)}${shape(state.host.name || "Your co-host", 46)}</div>
+        <div class="cstage-pair">${shape(you, 46)}${shape(state.host.name || "Your co-host", 46, state.host)}</div>
         <span class="col grow"><strong class="pstage-name ${topic ? "" : "dim"}">${topic ? (topic.length > 90 ? `${topic.slice(0, 88).trimEnd()}…` : topic) : wording().label}</strong></span>
       </div>
       <p class="sentence">A ${tok("min", `${state.minutes}-minute`)} call in ${tok("lang", lang.value || "English")} with
@@ -355,7 +355,7 @@ export async function cohostSetupView(root) {
     const h = state.host;
     setHtml($("[data-host-box]"), html`
       <button type="button" class="ptile" data-host aria-label="Change your co-host${h.name ? `: ${h.name}` : ""}">
-        ${shape(h.name || "Your co-host", 44)}
+        ${shape(h.name || "Your co-host", 44, h)}
         <span class="ptile-text"><strong>${h.name || "Your co-host"}</strong>
           <span class="ptile-say">${h.persona || "Warm, quick-witted and curious about everything."}</span>
           <span class="ptile-facts">${facts(h)}${h.context ? " · private notes" : ""}</span></span>
@@ -638,5 +638,11 @@ export async function cohostSetupView(root) {
   renderMemory();
   if (session.options.memory) api.memories().then((d) => { remembered = d.kept || []; renderMemory(); }).catch(() => {});
   $("#topic").focus();
+  // The palette's "Co-host about: …" arrives as /cohost?topic=; it fills an empty topic only.
+  const topicFromRoute = query?.get?.("topic");
+  if (topicFromRoute && !$("#topic").value.trim()) {
+    $("#topic").value = topicFromRoute;
+    $("#topic").dispatchEvent(new Event("input", { bubbles: true }));
+  }
   return { unmount() { shut(); offHead(); } };
 }

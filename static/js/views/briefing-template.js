@@ -130,7 +130,7 @@ export async function briefingTemplateView(root, { url }) {
     ${state.hosts.map((h, i) => html`
       <div class="host-slot">
         <button type="button" class="ptile" data-host="${i}" aria-label="Change host ${i + 1}: ${h.name}">
-          ${shape(h.name, 38)}
+          ${shape(h.name, 38, h)}
           <span class="ptile-text"><strong>${h.name}</strong><span class="ptile-say">${h.persona}</span></span>
           <span class="ptile-edit" aria-hidden="true">${icon("edit", 16)}</span>
         </button>
