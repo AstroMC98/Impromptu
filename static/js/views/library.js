@@ -9,6 +9,7 @@ import { flipById, slideIndicator, stagger } from "../motion.js";
 import { ring } from "../ring.js";
 import { navigate } from "../router.js";
 import { loginPath, session } from "../session.js";
+import { presenterOn, setPresenter } from "../presenter.js";
 import { openPodMenu } from "../sheets.js";
 import { applyAccent, gelFor, initial } from "../theme.js";
 import { bindActions } from "../ui.js";
@@ -581,6 +582,12 @@ export async function youView(root) {
             <span class="col grow"><strong>${me.name}</strong><span class="muted small">${me.email}</span></span>
             ${me.admin ? html`<span class="tag">Admin</span>` : ""}
           </div>
+          <div class="switch-row presenter-row">
+            <span class="col grow" id="presenter-label"><strong>Presenter mode</strong>
+              <span class="muted small">Bigger type, lights up, no credits chip. Shift P anywhere.</span></span>
+            <button class="switch" type="button" role="switch" aria-checked="${presenterOn()}" aria-labelledby="presenter-label"
+              aria-keyshortcuts="Shift+P" data-presenter></button>
+          </div>
           <button class="btn quiet block" type="button" data-signout>${icon("signOut", 18)}Sign out</button>
         </aside>
       </div>
@@ -592,6 +599,11 @@ export async function youView(root) {
     await session.signOut();
     navigate("/", { replace: true });
   });
+  // Presenter mode: the switch here, Shift+P anywhere; the two stay in step.
+  const presenterSwitch = el.querySelector("[data-presenter]");
+  const syncPresenter = () => presenterSwitch.setAttribute("aria-checked", String(presenterOn()));
+  presenterSwitch.addEventListener("click", () => setPresenter(!presenterOn()));
+  addEventListener("presenter", syncPresenter);
   const loadLedger = () => api.ledger().then((r) => {
     const ul = el.querySelector("[data-ledger]");
     if (!ul) return;
@@ -616,7 +628,7 @@ export async function youView(root) {
     }
   });
   session.refresh();
-  return { unmount() { offHead(); } };
+  return { unmount() { offHead(); removeEventListener("presenter", syncPresenter); } };
 }
 
 /** The You page's balance: the studio clock fills with credits; on the demo, a top-up button. */
