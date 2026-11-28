@@ -593,7 +593,10 @@ class ShowRunner:
         listed = [self._listener_comment(c, offered_context) for c in comments]
         promised = self._promised_due(last_chance=must_end)
         owed = [self._listener_comment(c, offered_context) for c in promised]
-        extra = (2 if comments or promised else 0) + (1 if now else 0) + (1 if style_change else 0)
+        # The sign-off carries a takeaway and a question as well as the goodbyes, which a
+        # normal segment's budget can't hold (measured: a 6-line final segment lost both).
+        extra = ((2 if comments or promised else 0) + (1 if now else 0) + (1 if style_change else 0)
+                 + (2 if must_end else 0))
         ctx = SegmentContext(
             transcript=list(self.transcript),
             beat_index=min(self.beat, total_beats - 1),

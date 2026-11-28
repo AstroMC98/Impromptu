@@ -422,8 +422,9 @@ COHOST_MODES = [
         "accent": "#2F6BD0",
         "prompt": "Interview. You're the host and they're the guest. Ask one sharp, open question at a "
         "time, then follow up on the most interesting specific thing they said: a detail, a story, a "
-        "contradiction. Keep your own lines short; the guest does most of the talking. Never answer "
-        "your own questions.",
+        "contradiction. Ask at least one follow-up (\"what happened next?\", \"give me an example\") "
+        "before you move to a new subject. Keep your own lines short; the guest does most of the "
+        "talking. Never answer your own questions.",
     },
     {
         "id": "talkshow",

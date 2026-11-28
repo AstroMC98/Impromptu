@@ -57,8 +57,11 @@ pick a voice of that gender from this catalog (name, gender: character). A femal
 host gets a female voice and a male host a male voice. Hosts need different voices.
 {voice_catalog}
 - `cold_open` is the episode's intro, voiced the moment this plan is ready: the first \
-3 to 5 lines, about 110 words in all, spoken by the hosts by name in the STYLE. Open \
-on the hook, then {welcome}, let each host introduce themselves \
+3 to 5 lines, about 110 words in all, spoken by the hosts by name in the STYLE. Line 1 \
+is the hook and nothing else: one surprising claim, question or picture taken from the \
+SOURCE, under 20 words, said before anyone says hello, a host's name or the show's name \
+(listeners decide in the first seconds whether to stay, so no "welcome", no "today \
+we're talking about"). Then {welcome}, let each host introduce themselves \
 in a phrase, and say what the episode will cover.{intro_line} Keep it brisk; the \
 writers carry on straight after it. Write for the ear: natural speech with \
 contractions, no stage directions, markdown or emojis, each line under about 40 \
@@ -124,6 +127,11 @@ lines of their own. At most one or two per segment, and none in a show with one 
 about speed, loudness or surprise ("fast", "quiet", "incredulous") changes the voice so \
 much that the host sounds like someone else; put those in the words instead.
 - Never repeat a joke, fact or point that is already in the transcript.
+- Listeners join late and drift in and out. A callback to something said earlier in this \
+show, or to a listener's earlier message, gets a few words of setup first ("the thing \
+Sam said about the dressing gown"), never a bare reference.
+- No puns or wordplay for their own sake unless the STYLE asks for them: the laughs come \
+from true details, the characters and timing.
 {conversation}{live_rules}
 HOSTS:
 {hosts}
@@ -142,7 +150,8 @@ WRITER_LIVE_RULES = """
 Listener comments:
 - Listeners send messages while the show is live. When the request lists \
 comments, the hosts read each one out with the listener's name near the start of \
-the segment, react in character, answer it, then steer back to the plan. Put \
+the segment, react in character, answer it, then steer back to the plan with a few \
+words that say where the show was ("so, back to the second trial"). Put \
 their ids in addressed_comment_ids.
 - Only put an id in addressed_comment_ids when this segment actually answers the \
 comment. If the hosts acknowledge it now and come back to it later ("we'll get to \
@@ -619,9 +628,13 @@ def _comment_line(c: ListenerComment) -> str:
     if c.returning:
         line += (f" ({c.name} has called before, and the hosts remember: {c.returning} Welcome them back in "
                  "a few words. Don't repeat what they asked before or name that show unless they bring it up "
-                 "themselves)")
+                 "themselves. If you do call back to it, give one line of context first, so a listener who "
+                 "wasn't there can follow)")
     if c.attachment:
         line += f" (attached {_brief(c.attachment)})"
+    if c.check:
+        line += (" (a fact-check: the listener doubts that claim. Say plainly whether it holds, "
+                 + ("and name the source" if c.research else "and how sure you are") + ")")
     if c.research:
         line += f" (research came back: {_brief(c.research)})"
     elif c.research_failed:
@@ -648,8 +661,10 @@ def _writer_input(ctx: SegmentContext, plan: ShowPlan) -> str:
             header += f", earliest {skipped} lines omitted"
         parts.append(header + ":\n" + "\n".join(f"{ln.speaker}: {ln.text}" for ln in lines))
     else:
-        parts.append("TRANSCRIPT SO FAR: nothing yet. Open the show: the hook, then welcome the listeners, "
-                     "let each host introduce themselves in a phrase, and say what the episode will cover.")
+        parts.append("TRANSCRIPT SO FAR: nothing yet. Open the show: line 1 is one surprising claim or "
+                     "question from the SOURCE, under 20 words, before any hello or name; then welcome the "
+                     "listeners, let each host introduce themselves in a phrase, and say what the episode "
+                     "will cover.")
 
     if ctx.style_change:
         parts.append(
@@ -684,14 +699,19 @@ def _writer_input(ctx: SegmentContext, plan: ShowPlan) -> str:
 
     if ctx.must_end:
         parts.append(
-            "THIS IS THE FINAL SEGMENT. Land the last point, thank the listeners, and sign off "
-            "cleanly: each host says goodbye once, and the last line is the end of the show. Set "
+            "THIS IS THE FINAL SEGMENT: it ends the show. Land the last point, then close the way the "
+            "STYLE closes (if it fixes the last line, a callback or a goodnight, that stays the last "
+            "line). Before that close, in these lines: one host says in one sentence the one thing to "
+            "remember from this episode, and a host leaves the listeners one question to chew on or "
+            "write in about next time. Thank the listeners once. Nothing is said after the close. Set "
             "beat_complete to true."
             + (" Answer the promised call-ins below before signing off." if ctx.promised else "")
         )
     elif ctx.beat_index + 1 < total:
         nxt = plan.beats[ctx.beat_index + 1]
-        parts.append(f'NEXT BEAT: "{nxt.title}". Set up a natural handoff when you get there.')
+        parts.append(f'NEXT BEAT: "{nxt.title}". Set up a natural handoff when you get there, with a '
+                     "spoken signpost: a few words on where the show is going next (\"that's the setup; "
+                     "now the part where it goes wrong\"), so someone walking or driving can follow.")
     else:
         # The last beat usually takes several segments. Without this the hosts say goodnight
         # in the first of them and again in each one after.
@@ -745,6 +765,11 @@ def _writer_input(ctx: SegmentContext, plan: ShowPlan) -> str:
             parts.append(f"Write the next {ctx.lines_wanted} lines, about {ctx.words_wanted} words in all.")
     else:
         parts.append(f"Write the next {ctx.lines_wanted} lines.")
+    if ctx.must_end:
+        # Said last, where it is followed: three real pods landed the point and stopped, with
+        # the takeaway in one of them and the question and goodbyes in none.
+        parts.append("Use all of those lines. Two of them, before the closing line: the one thing to remember "
+                     "(one sentence) and the question for next time. Then the close.")
     return "\n\n".join(parts)
 
 
@@ -775,7 +800,8 @@ def bridge_text(n: InterruptNote) -> str:
     """For the segment after an interruption: how to pick the thread back up."""
     if n.kind == "ask":
         return (f'YOU JUST ANSWERED THE PRODUCER\'S QUESTION ("{n.text}"). In your first line, pick '
-                "the show back up where it left off, naturally.")
+                "the show back up where it left off, naturally, with a few words that say where that was "
+                '("okay, so, we were on the second trial") before carrying on.')
     if n.kind == "deeper":
         return ("THE PRODUCER ASKED TO GO DEEPER on this beat. Keep digging (examples, mechanisms, a "
                 "story) before you move on.")

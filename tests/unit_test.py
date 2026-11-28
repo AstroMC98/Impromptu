@@ -3779,6 +3779,29 @@ async def _():
     assert await passes.prepare(s, acc, off) == []
 
 
+@check("podcast craft: hook-first cold open, recaps after call-ins and interruptions, a spoken takeaway, "
+       "context before callbacks, no puns, one interview follow-up")
+def _():
+    from app.catalog import COHOST_MODES
+    from app.models import InterruptNote, ListenerComment
+    assert "is the hook and nothing else" in prompts.PLANNER_SYSTEM and "before anyone says hello" in prompts.PLANNER_SYSTEM
+    r = _runner()
+    r.beat = 1
+    assert "spoken signpost" in prompts.writer_input(r._context()[0], r.plan)
+    r.beat, r.end_requested = 3, True
+    ctx = r._context()[0]
+    final = prompts.writer_input(ctx, r.plan)
+    assert "one thing to remember" in final and "one question" in final
+    assert ctx.lines_wanted == r._segment_lines() + 2          # room for the takeaway and the question
+    assert "gets a few words of setup first" in prompts.WRITER_SYSTEM and "No puns" in prompts.WRITER_SYSTEM
+    assert "say where the show was" in prompts.WRITER_LIVE_RULES
+    assert "where that was" in prompts.bridge_text(InterruptNote(kind="ask", text="why?"))
+    back = prompts._comment_line(ListenerComment(id=1, name="Sam", text="hi", returning="Sam asked about sleep."))
+    assert "one line of context first" in back
+    interview = next(m for m in COHOST_MODES if m["id"] == "interview")["prompt"]
+    assert "at least one follow-up" in interview
+
+
 def main() -> int:
     width = max(len(n) for n, _, _ in RESULTS)
     for name, ok, err in RESULTS:
