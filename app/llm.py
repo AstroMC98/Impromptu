@@ -26,7 +26,7 @@ from .catalog import GENDERS, MUSIC_MOODS, TEMPLATES_BY_ID, VOICE_GENDER, VOICES
 from .config import Settings
 from .craft import steady_note
 from .models import (
-    INTERRUPT_KINDS, Beat, ContextItem, EditPlan, Finding, Host, Line, MemoBrief, Reaction, ResearchDossier,
+    INTERRUPT_KINDS, REACTION_KINDS, Beat, ContextItem, EditPlan, Finding, Host, Line, MemoBrief, Reaction, ResearchDossier,
     SegmentContext, SegmentDraft, ShowPlan, ShowRequest, WebSource,
 )
 
@@ -955,9 +955,9 @@ def _cast_reactions(reactions: list[Reaction], planned: list[str], hosts: list[H
     for r in reactions:
         speaker = names.get(r.speaker.strip().casefold())
         text = r.text.strip()
-        if speaker and text and r.kind in INTERRUPT_KINDS and len(text) <= 80:
+        if speaker and text and r.kind in REACTION_KINDS and len(text) <= (160 if r.kind == "close" else 80):
             cast.append(Reaction(speaker=speaker, kind=r.kind, text=text))
-    return cast[:8]
+    return cast[:9]
 
 
 def _tidy_brief(brief: MemoBrief, max_queries: int) -> MemoBrief:

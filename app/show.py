@@ -306,16 +306,19 @@ class ShowRunner:
         self._stopped = False
         self.end_requested = False
         self.end_urgent = False         # end without waiting for anyone to listen
+        self.end_fast = False           # the producer's "end now": a two-line close, no recap
+        self._close_next = False        # the last beat is done: the next segment is the sign-off
+        self.signed_off = False        # the close was voiced (or the pre-voiced one played)
         self._pending: asyncio.Task[Draft] | None = None
         self._speaking: asyncio.Task[None] | None = None
 
-        # interruptions
-        self._interrupt: Interrupt | None = None
+        # the producer's notes to the hosts
+        self._direction: Interrupt | None = None       # waiting for the next segment to turn toward it
+        self._replan_task: asyncio.Task[list[Beat]] | None = None   # a steer's re-plan, in flight
         self._bridge: InterruptNote | None = None
         self.interrupts_used = 0
-        self._voiced: list[Draft] = []
         self._beat_starts: dict[int, int] = {}
-        self.stingers: dict[str, list[tuple[Line, bytes]]] = {}
+        self.stingers: dict[str, list[tuple[Line, bytes]]] = {}   # pre-voiced lines by kind: the `close`
         self._stinger_task: asyncio.Task[None] | None = None
 
     # ---- input from the room --------------------------------------------------
@@ -400,9 +403,13 @@ class ShowRunner:
     def note_hearts(self, n: int) -> None:
         self.hearts_since += n
 
-    def request_end(self, urgent: bool = False) -> None:
+    def request_end(self, urgent: bool = False, fast: bool = False) -> None:
+        """Wrap up: the next segment written is the sign-off. urgent: don't wait for
+        listeners to need audio. fast: the producer's "end now": the segment being
+        voiced finishes, then a two-line close instead of the full sign-off."""
         self.end_requested = True
         self.end_urgent = self.end_urgent or urgent
+        self.end_fast = self.end_fast or fast
         self.room.wake.set()
 
     def stop(self) -> None:
@@ -504,12 +511,18 @@ class ShowRunner:
             raise
         except Exception as exc:  # surface everything else to the listeners
             log.exception("show failed")
+            if self._play_close():
+                # The writers failed but the hosts still said goodbye: the pod ends whole.
+                self.room.publish({"type": "error", "fatal": False, "message": str(exc)})
+                return "signed_off"
             self.room.publish({"type": "error", "fatal": True, "message": str(exc)})
             return "error"
         finally:
-            for task in (self._pending, self._speaking, self._stinger_task):
+            for task in (self._pending, self._speaking, self._stinger_task, self._replan_task):
                 if task is not None and not task.done():
                     task.cancel()
+            if not self.signed_off:
+                self._play_close()      # stopped from outside: still a goodbye, if one is voiced
             for task in list(self._research_tasks):
                 task.cancel()
             release = getattr(self.gemini, "release_script_caches", None)
@@ -596,6 +609,7 @@ class ShowRunner:
         next_segment_minutes = segment_lines * self.sec_per_line / 60
         must_end = (
             self.end_requested
+            or self._close_next
             or elapsed >= self.req.minutes * OVERTIME_FACTOR
             or (on_last_beat and self.beat_lines >= lines_target)
             or (on_last_beat and self.beat_lines and elapsed + next_segment_minutes >= self.req.minutes)
@@ -613,10 +627,11 @@ class ShowRunner:
         listed = [self._listener_comment(c, offered_context) for c in comments]
         promised = self._promised_due(last_chance=must_end)
         owed = [self._listener_comment(c, offered_context) for c in promised]
-        # The sign-off carries a takeaway and a question as well as the goodbyes, which a
-        # normal segment's budget can't hold (measured: a 6-line final segment lost both).
+        # The sign-off carries a recap, a takeaway and a question as well as the goodbyes, which
+        # a normal segment's budget can't hold (measured: a 6-line final segment lost them all).
         extra = ((2 if comments or promised else 0) + (1 if now else 0) + (1 if style_change else 0)
-                 + (2 if must_end else 0))
+                 + (3 if must_end else 0) + (DIRECTION_EXTRA_LINES if self._direction is not None else 0))
+        fast_close = must_end and self.end_fast
         ctx = SegmentContext(
             transcript=list(self.transcript),
             beat_index=min(self.beat, total_beats - 1),
@@ -629,11 +644,13 @@ class ShowRunner:
             research_on=self.req.research,
             research_left=self._lookups_left(),
             must_end=must_end,
+            fast_close=fast_close,
             # give busy segments a little extra room so the plan still moves
-            lines_wanted=segment_lines + min(4, extra),
+            lines_wanted=(2 + (1 if promised else 0)) if fast_close else segment_lines + min(4, extra),
             # Length is set in words: a solo host's lines run 30 to 70 words, so a line
             # count alone let segments drift past two minutes.
-            words_wanted=round((self.settings.segment_seconds + EXTRA_SECONDS * min(4, extra)) * self.words_per_sec),
+            words_wanted=(round(8 * self.words_per_sec) if fast_close
+                          else round((self.settings.segment_seconds + EXTRA_SECONDS * min(4, extra)) * self.words_per_sec)),
             style_change=style_change,
             context_now=[self._brief(x) for x in now],
             context_chapter=[self._brief(x) for x in chapter],
@@ -877,7 +894,12 @@ class ShowRunner:
 
         on_last_beat = self.beat >= len(self.plan.beats) - 1
         beat_complete = seg.beat_complete and not self._wrapping_early()
-        is_final = draft.must_end or (on_last_beat and beat_complete)
+        # Only the sign-off ends the show. A last-beat segment that finishes the beat was
+        # told it wasn't the final one, so it has no close: the next segment is the sign-off.
+        is_final = draft.must_end
+        if on_last_beat and beat_complete and not is_final and not self._close_next:
+            self._close_next = True
+            log.info("beat %d (the last) is done after segment %d; the sign-off comes next", self.beat, draft.seq)
         if beat_complete and not on_last_beat:
             self.beat += 1
             self.beat_lines = 0
@@ -1230,8 +1252,12 @@ class ShowRunner:
                 "message": f"Segment {draft.seq} couldn't be voiced ({reason}). Skipping ahead.",
             })
             self._revert(draft)
+            if draft.final:
+                self._play_close()
         finally:
             draft.samples = samples
+            if draft.final and samples and not cancelled:
+                self.signed_off = True
             self._unsent_chars = 0
             self._voicing_end = 0  # the segment's real end is in the clock now
             self.room.publish({"type": "segment_end", "seq": draft.seq, "samples": samples})

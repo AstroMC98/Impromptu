@@ -159,7 +159,7 @@ from .limits import (
     PRODUCER_CONTEXT, VOICE_MAKES, WS_MESSAGE_BYTES, Limiter,
 )
 from .llm import Gemini
-from .mixer import intro_sting
+from .mixer import intro_sting, outro_tail
 from .models import (
     NOTES_CHARS, AlbumIn, CallSetupIn, CohostNotes, ContextItem, HostRequest, MemoOptions, MemoSetupIn, VoiceAdjustIn, VoiceDesignIn, NewCohost, NewShow, Organize,
     PersonaIn, ProduceMemo,
@@ -521,9 +521,9 @@ def _list_item(d: dict) -> dict:
     }
 
 
-def _start_room(doc: dict, req: ShowRequest, source: str, model: Gemini, intro: bytes = b"") -> ShowRoom:
+def _start_room(doc: dict, req: ShowRequest, source: str, model: Gemini, intro: bytes = b"", outro: bytes = b"") -> ShowRoom:
     room = ShowRoom(doc=doc, request=req, source=source, gemini=model,
-                    settings=settings, store=store, on_closed=rooms.remove, intro=intro)
+                    settings=settings, store=store, on_closed=rooms.remove, intro=intro, outro=outro)
     rooms.add(room)
     return room
 
@@ -560,15 +560,24 @@ async def _check_music(uid: str, choice: str, *, generate: bool = False) -> str:
 
 async def _live_theme(uid: str, intro: dict, mood: str, seed: str) -> tuple[bytes, dict]:
     """The theme a live pod opens on, and a note on it. None to be had: no theme."""
+    opening, _, info = await _live_music(uid, intro, mood, seed)
+    return opening, info
+
+
+async def _live_music(uid: str, intro: dict, mood: str, seed: str) -> tuple[bytes, bytes, dict]:
+    """A live pod's music: the theme it opens on, the theme's ending it closes on, and a
+    note on it. None to be had: no music."""
     try:
         cues, info = await theme_for(intro.get("music") or "auto", library=library, store=store, uid=uid,
                                      mood=mood, seed=seed, rate=settings.sample_rate)
         if cues is None or cues.intro is None:
-            return b"", {"source": "none"}
-        return await asyncio.to_thread(intro_sting, cues.intro, settings.sample_rate), info
+            return b"", b"", {"source": "none"}
+        opening = await asyncio.to_thread(intro_sting, cues.intro, settings.sample_rate)
+        closing = await asyncio.to_thread(outro_tail, cues.outro, settings.sample_rate) if cues.outro is not None else b""
+        return opening, closing, info
     except Exception:
-        log.exception("no intro theme for pod %s", seed)
-        return b"", {"source": "none"}
+        log.exception("no theme for pod %s", seed)
+        return b"", b"", {"source": "none"}
 
 
 def _check_capacity() -> Gemini:
@@ -1908,7 +1917,7 @@ async def _make_briefing(user: User, template: dict, minutes: int, tz: str, *,
         # own and the hosts' welcome, never the creator's saved show intro.
         "intro": dict(AUTO_INTRO),
     }
-    theme, doc["music"] = await _live_theme(user.uid, AUTO_INTRO, briefing.music_mood(template), show_id)
+    theme, tail, doc["music"] = await _live_music(user.uid, AUTO_INTRO, briefing.music_mood(template), show_id)
     try:
         await accounts.adjust_credits(user.uid, -cost, reason="briefing", show_id=show_id)
     except InsufficientCredits as exc:
@@ -1921,7 +1930,7 @@ async def _make_briefing(user: User, template: dict, minutes: int, tz: str, *,
         await accounts.adjust_credits(user.uid, cost, reason="refund", show_id=show_id, note="Couldn't start")
         raise
     rooms.add(ShowRoom(doc=doc, request=req, source=source, gemini=model, settings=settings, store=store,
-                       on_closed=rooms.remove, headless=headless, intro=theme))
+                       on_closed=rooms.remove, headless=headless, intro=theme, outro=tail))
     # What this briefing covers isn't waiting any more.
     used = {(u.get("watch_id"), u.get("found_at"), u.get("url")) for u in updates}
     for w in watches:
@@ -2295,9 +2304,9 @@ async def create_show(body: NewShow, request: Request) -> dict:
         "counts": {},
         "intro": intro,
     }
-    theme = b""
+    theme = tail = b""
     if model is not None:
-        theme, doc["music"] = await _live_theme(user.uid, intro, music_mood_for(req.vibe, doc["template"]), show_id)
+        theme, tail, doc["music"] = await _live_music(user.uid, intro, music_mood_for(req.vibe, doc["template"]), show_id)
         await _charge(user, cost, show_id)
         doc["credits_charged"] = cost
     try:
@@ -2308,7 +2317,7 @@ async def create_show(body: NewShow, request: Request) -> dict:
             await accounts.adjust_credits(user.uid, cost, reason="refund", show_id=show_id, note="Couldn't start")
         raise
     if model is not None:
-        _start_room(doc, req, source, model, intro=theme)
+        _start_room(doc, req, source, model, intro=theme, outro=tail)
     return {"id": show_id, "trimmed": len(req.source) > settings.max_source_chars,
             "credits": (await accounts.get(user.uid)).credits}  # type: ignore[union-attr]
 
@@ -2824,7 +2833,7 @@ async def start_draft(show_id: str, request: Request) -> dict:
         req = req.model_copy(update={"creator": None})
     model = _check_capacity()
     intro = doc.get("intro") or AUTO_INTRO
-    theme, music = await _live_theme(user.uid, intro, music_mood_for(req.vibe, doc.get("template")), show_id)
+    theme, tail, music = await _live_music(user.uid, intro, music_mood_for(req.vibe, doc.get("template")), show_id)
     cost = _cost(req.minutes, req.research)
     await _charge(user, cost, show_id)
     now = time.time()
@@ -2834,7 +2843,7 @@ async def start_draft(show_id: str, request: Request) -> dict:
               "own_voice": voices_mod.label(req.hosts, req.creator, doc.get("owner_name") or user.name)}
     doc.update(fields)
     await store.update_show(show_id, fields)
-    _start_room(doc, req, source, model, intro=theme)
+    _start_room(doc, req, source, model, intro=theme, outro=tail)
     return {"id": show_id}
 
 

@@ -212,11 +212,14 @@ class ShowRoom:
         store: Store,
         on_closed: Callable[[str], None],
         intro: bytes = b"",
+        outro: bytes = b"",
         headless: bool = False,
     ):
-        """intro: the theme to open on (s16le), played while the episode is planned."""
+        """intro: the theme to open on (s16le), played while the episode is planned.
+        outro: the theme's ending, played after the hosts' last line."""
         self.id: str = doc["id"]
         self._intro = intro
+        self._outro = outro
         self.doc = doc
         self.settings = settings
         self.store = store
@@ -422,7 +425,11 @@ class ShowRoom:
             if not conn.producer:
                 return conn.error("forbidden", "Only the producer can end the show.")
             if msg.get("mode") == "now":
-                self.end_now("stopped")
+                # Not a hard stop: the hosts finish the segment they're on and say goodbye in
+                # two lines, so every pod ends whole. The reason stays "stopped" for the record.
+                self._end_reason = self._end_reason or "stopped"
+                self.runner.request_end(urgent=True, fast=True)
+                self._set_state("ending")
             elif not self.runner.end_requested:
                 self.runner.request_end()
                 self._set_state("ending")
@@ -649,6 +656,11 @@ class ShowRoom:
         except Exception:
             log.exception("show %s crashed", self.id)
             reason = "error"
+        if self._outro and (reason == "signed_off" or self.runner.signed_off):
+            # The hosts have said goodbye (in their own words, or the pre-voiced close when the
+            # room was stopped): the theme comes back and plays the pod out. Pushed
+            # under seq 0 like the intro, so it belongs to no segment (no captions).
+            self.push_audio(0, self._outro)
         if self._end_reason and reason in {"signed_off", "stopped"}:
             reason = self._end_reason
         await self._finalize(reason)

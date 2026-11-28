@@ -535,6 +535,7 @@ class SegmentContext(BaseModel):
     research_on: bool = False                # the pod has Research on
     research_left: int = 0                   # lookups still allowed
     must_end: bool
+    fast_close: bool = False            # must_end for the producer's "end now": two lines, no recap
     lines_wanted: int
     words_wanted: int = 0               # the segment's length budget; 0 = lines only
     style_change: str | None = None

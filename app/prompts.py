@@ -697,14 +697,24 @@ def _writer_input(ctx: SegmentContext, plan: ShowPlan) -> str:
                       "Go deeper with an example, a story or a counterpoint")
         parts.append(clock + ".")
 
-    if ctx.must_end:
+    if ctx.must_end and ctx.fast_close:
+        parts.append(
+            "THE PRODUCER HAS TO END THE SHOW RIGHT NOW. In these lines: finish the thought in a phrase, "
+            "thank the listeners, and close the way the STYLE closes (if it fixes the last line, that stays "
+            "the last line). No recap, no new points. Nothing is said after the close. Set beat_complete "
+            "to true."
+            + (" Answer the promised call-in below in one line first." if ctx.promised else "")
+        )
+    elif ctx.must_end:
+        covered = ", ".join(f'"{b.title}"' for b in plan.beats[: ctx.beat_index + 1])
         parts.append(
             "THIS IS THE FINAL SEGMENT: it ends the show. Land the last point, then close the way the "
             "STYLE closes (if it fixes the last line, a callback or a goodnight, that stays the last "
-            "line). Before that close, in these lines: one host says in one sentence the one thing to "
-            "remember from this episode, and a host leaves the listeners one question to chew on or "
-            "write in about next time. Thank the listeners once. Nothing is said after the close. Set "
-            "beat_complete to true."
+            "line). Before that close, in these lines, in this order: a host looks back over the "
+            f"episode in one sentence (what it covered: {covered}), said as a person would, not a list; "
+            "one host says in one sentence the one thing to remember from it; and a host leaves the "
+            "listeners one question to chew on or write in about next time. Thank the listeners once. "
+            "Nothing is said after the close. Set beat_complete to true."
             + (" Answer the promised call-ins below before signing off." if ctx.promised else "")
         )
     elif ctx.beat_index + 1 < total:

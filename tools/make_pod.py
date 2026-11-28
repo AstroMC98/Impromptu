@@ -209,7 +209,7 @@ async def main() -> int:
         "counts": {},
         "intro": dict(app_main.AUTO_INTRO),
     }
-    theme, doc["music"] = await app_main._live_theme(owner["uid"], doc["intro"], music_mood_for(req.vibe, args.template), show_id)
+    theme, tail, doc["music"] = await app_main._live_music(owner["uid"], doc["intro"], music_mood_for(req.vibe, args.template), show_id)
     await store.create_show(doc)
     await store.put_text(show_id, "source.txt", source)
 
@@ -217,7 +217,7 @@ async def main() -> int:
           f"for {args.owner} ...", flush=True)
     started = time.monotonic()
     room = ShowRoom(doc=doc, request=req, source=source, gemini=app_main.gemini(), settings=settings, store=store,
-                    on_closed=lambda _id: None, headless=not args.live, intro=theme)
+                    on_closed=lambda _id: None, headless=not args.live, intro=theme, outro=tail)
     heard: dict = {}
     try:
         if args.live:

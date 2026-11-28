@@ -40,6 +40,9 @@ OUTRO_FADE_S = 3.0
 # come in when their audio is ready, which is after the theme in every measured pod.
 LIVE_INTRO_S = 10.0
 LIVE_INTRO_FADE_S = 2.0
+LIVE_OUTRO_S = 8.0        # a live pod closes on the theme's ending, after the hosts' last line
+LIVE_OUTRO_RISE_S = 0.5
+LIVE_OUTRO_GAP_S = 0.6    # a breath between the goodbye and the music
 SPEECH_RMS_DBFS = -18.0
 MUSIC_RMS_DBFS = -20.0
 DUCK_DB = -18.0
@@ -198,6 +201,19 @@ def intro_sting(intro: np.ndarray, rate: int) -> bytes:
     n = len(clip)
     env = _envelope(n, [(0, 0), (CLICK_S * rate, 1), (n - LIVE_INTRO_FADE_S * rate, 1), (n, 0)])
     return bytes(_to_pcm(clip * env))
+
+
+def outro_tail(outro: np.ndarray, rate: int) -> bytes:
+    """A live pod's ending: a breath after the last line, then the theme's ending, rising
+    quickly and fading out. The words were voiced live, so there is nothing to mix it under."""
+    clip = outro[max(0, len(outro) - int(LIVE_OUTRO_S * rate)):]
+    n = len(clip)
+    if n < int(rate * 1.0):
+        return b""
+    fade = min(OUTRO_FADE_S * rate, n / 2)
+    env = _envelope(n, [(0, 0), (LIVE_OUTRO_RISE_S * rate, 1), (n - fade, 1), (n, 0)])
+    gap = np.zeros(int(LIVE_OUTRO_GAP_S * rate), dtype=np.float32)
+    return bytes(_to_pcm(np.concatenate([gap, clip * env])))
 
 
 def _to_pcm(out: np.ndarray) -> bytearray:

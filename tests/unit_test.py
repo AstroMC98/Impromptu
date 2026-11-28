@@ -802,10 +802,12 @@ async def _():
     assert [e["title"] for e in room.events if e["type"] == "plan"] == ["T"]
     assert not any(e.get("state") == "planning" for e in room.events)
     # Each line is voiced on its own: segment 1's first line fails, is tried again, then its
-    # other two lines; segment 2's three lines.
-    assert not any(e["type"] == "error" for e in room.events) and len(speech) == 7
+    # other two lines; segment 2's three lines finish the last beat; segment 3 is the sign-off
+    # (only the sign-off ends a show), three more.
+    assert not any(e["type"] == "error" for e in room.events) and len(speech) == 10
     gap = int(0.12 * 24_000)
-    assert [e["samples"] for e in room.events if e["type"] == "segment_end"] == [3 * 2400 + 2 * gap] * 2
+    assert [e["samples"] for e in room.events if e["type"] == "segment_end"] == [3 * 2400 + 2 * gap] * 3
+    assert [e["final"] for e in room.events if e["type"] == "segment"] == [False, False, True]
 
 
 @check("each line is voiced in its own speaker's voice, and announced where it really starts")
@@ -3792,7 +3794,8 @@ def _():
     ctx = r._context()[0]
     final = prompts.writer_input(ctx, r.plan)
     assert "one thing to remember" in final and "one question" in final
-    assert ctx.lines_wanted == r._segment_lines() + 2          # room for the takeaway and the question
+    assert 'what it covered: "b0", "b1", "b2", "b3"' in final     # the look back names the beats
+    assert ctx.lines_wanted == r._segment_lines() + 3          # room for the recap, the takeaway and the question
     assert "gets a few words of setup first" in prompts.WRITER_SYSTEM and "No puns" in prompts.WRITER_SYSTEM
     assert "say where the show was" in prompts.WRITER_LIVE_RULES
     assert "where that was" in prompts.bridge_text(InterruptNote(kind="ask", text="why?"))
@@ -3857,6 +3860,110 @@ async def _():
     assert c3.status == "queued" and c3.research is None and c3.check
     said = prompts._comment_line(plain._listener_comment(c3, set()))
     assert "how sure you are" in said and "name the source" not in said
+
+
+@check("outro guarantee: only the sign-off ends the show; a last beat that is done makes the next segment the sign-off")
+def _():
+    r = _runner()
+    r.beat = 3                                                  # the last beat, its time nearly used...
+    r.room.clock.audio_end = int(3.9 * 60 * 24_000)
+    r.beat_lines = 0                                            # ...and this is its first segment
+    d = _draft(r, segment=SegmentDraft(lines=[Line(speaker="A", text="done")], beat_complete=True))
+    assert not d.must_end
+    assert r._commit(d) is False and not d.final                 # told it wasn't the final one: no close in it
+    ctx = r._context()[0]
+    assert ctx.must_end and not ctx.fast_close                   # so the next segment is the sign-off
+    assert r._commit(_draft(r)) is True                          # which ends the show
+
+
+@check("outro guarantee: the producer's \"end now\" is a two-line close, not a stop mid-line")
+def _():
+    r = _runner()
+    r.seq = 1
+    r.request_end(urgent=True, fast=True)
+    ctx = r._context()[0]
+    assert ctx.must_end and ctx.fast_close and ctx.lines_wanted == 2 and r.end_urgent
+    text = prompts.writer_input(ctx, r.plan)
+    assert "END THE SHOW RIGHT NOW" in text and "what it covered" not in text and "the last one is the close" in text
+    assert r.interrupt("ask", "why?", 0) == "ending"             # too late to interrupt
+
+
+@check("outro guarantee: a pre-voiced close plays when the show has to end without its written sign-off")
+def _():
+    from app.llm import _cast_reactions
+    from app.models import Reaction
+    r = _runner()
+    # the planner's close is cast like any reaction, with room for a sentence
+    cast = _cast_reactions([Reaction(speaker="A", kind="close", text="That is all we have time for tonight, thank you for listening, goodnight.")],
+                           ["A"], r.plan.hosts)
+    assert [c.kind for c in cast] == ["close"]
+    assert r._play_close() is False                              # none voiced yet: nothing to play
+    line = Line(speaker="A", text=cast[0].text)
+    r.stingers["close"] = [(line, b"\x01\x00" * 2400)]
+    before = r.room.clock.audio_end
+    assert r._play_close() is True and r.signed_off and r.finished_writing
+    seg = [e for e in r.room.events if e["type"] == "segment"][-1]
+    assert seg["final"] is True and seg["lines"][0]["text"] == line.text
+    assert r.room.clock.audio_end - before == 2400 + int(0.6 * 24_000)   # a breath, then the goodbye
+    assert r._play_close() is False                              # said once
+
+
+@check("the plan's close is voiced ahead of time, in its host's voice, and nothing else is")
+async def _():
+    from app.models import Reaction
+    voiced = []
+
+    class Stub:
+        async def stream_speech(self, lines, hosts):
+            voiced.append((lines[0].text, [h.name for h in hosts]))
+            yield b"\x01\x00" * 1200
+            yield b"\x02\x00" * 1200
+
+    r = _runner()
+    r.gemini = Stub()
+    r.settings = Settings(stinger_delay_seconds=0)
+    r.plan.reactions = [Reaction(speaker="A", kind="ask", text="Ooh, good question."),
+                        Reaction(speaker="A", kind="close", text="That's all for tonight, thank you, goodnight.")]
+    await asyncio.wait_for(r._voice_stingers(), 5)
+    assert [t for t, _ in voiced] == ["That's all for tonight, thank you, goodnight."]
+    assert list(r.stingers) == ["close"] and len(r.stingers["close"][0][1]) == 4800
+    assert r._play_close() is True                              # and it is what plays if the show has to stop
+
+
+@check("a live pod closes on its theme: a breath, the ending, a fade; and \"ended\" says where the audio ends")
+async def _():
+    from app.mixer import LIVE_OUTRO_GAP_S, LIVE_OUTRO_S, outro_tail
+    from app.room import ShowRoom
+    rate = 24_000
+    def theme(seconds):      # (_tone further up returns bytes by now) a quiet sine, float32
+        return (0.1 * np.sin(2 * np.pi * 30 * np.arange(int(seconds * rate)) / rate)).astype(np.float32)
+    tail = outro_tail(theme(14), rate)
+    out = np.frombuffer(tail, "<i2")
+    gap = int(LIVE_OUTRO_GAP_S * rate)
+    assert len(out) == gap + int(LIVE_OUTRO_S * rate) and not out[:gap].any() and abs(int(out[-1])) < 50
+    assert outro_tail(theme(0.5), rate) == b""                  # too short a theme: no outro
+
+    class Quiet:
+        async def plan_show(self, *args):
+            await asyncio.sleep(3600)
+
+    s = LocalStore(tempfile.mkdtemp(prefix="room-"))
+    doc = {"id": "live2", "owner_uid": "ann", "vibe": None, "style_label": "", "accent": "#2F6BD0"}
+    await s.create_show(doc)
+    req = ShowRequest(source="x", style="calm", hosts=[{"name": "A"}], minutes=2)
+    room = ShowRoom(doc=doc, request=req, source="x", gemini=Quiet(), settings=Settings(), store=s,
+                    on_closed=lambda _id: None, intro=b"\x00\x00" * 2400, outro=tail)
+
+    async def signed_off():
+        return "signed_off"
+    room.runner.run = signed_off                                 # the hosts said goodbye at once
+    sent = []
+    room._broadcast = lambda text: sent.append(json.loads(text))
+    await asyncio.wait_for(room.finalized.wait(), 5)
+    room.close()
+    ended = [e for e in sent if e["type"] == "ended"][0]
+    assert room.clock.audio_end == 2400 + len(out) and ended["end"] == room.clock.audio_end
+    assert (await s.get_show("live2"))["samples"] == room.clock.audio_end
 
 
 def main() -> int:

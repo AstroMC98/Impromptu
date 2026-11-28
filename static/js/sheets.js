@@ -387,7 +387,7 @@ export function openMoreSheet(ctl) {
       : html`<button type="button" class="menu-item" data-share>${icon("share", 20)}Share</button>`}
     ${s.producer && live ? html`
       <button type="button" class="menu-item" data-wrap>${icon("chat", 20)}Wrap it up <span class="faint">The hosts sign off soon</span></button>
-      <button type="button" class="menu-item danger" data-stop>${icon("stop", 20)}Stop now</button>` : ""}
+      <button type="button" class="menu-item danger" data-stop>${icon("stop", 20)}End now <span class="faint">A quick goodbye, then it's over</span></button>` : ""}
     ${s.producer ? html`
       ${briefing ? "" : html`
       <a class="menu-item" href="/show/${ctl.id}/stats" data-link>${icon("people", 20)}Stats <span class="faint">who listened, when they left</span></a>
@@ -430,10 +430,13 @@ export function openMoreSheet(ctl) {
     } else if (e.target.closest("[data-stop]")) {
       sheet.close();
       const ok = await confirmSheet({
-        title: "Stop the show now?", message: "Everyone listening hears the show cut off. It's saved as it is.",
-        confirm: "Stop now", danger: true,
+        title: "End the show now?", message: "The hosts finish the thought they're on and say goodbye in a line or two. No more call-ins after that.",
+        confirm: "End now", danger: true,
       });
-      if (ok) ctl.end("now");
+      if (ok) {
+        ctl.end("now");
+        toast("The hosts are saying goodbye.");
+      }
       return;
     } else if (e.target.closest("[data-delete-pod]")) {
       sheet.close();
