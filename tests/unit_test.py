@@ -3631,8 +3631,10 @@ async def _():
 # ---- seat passes (app/passes.py) ----------------------------------------------------
 
 def _pass_settings(**kw) -> Settings:
+    # every pass setting pinned, so a DEMO_PASS_* line in the developer's .env can't change the checks
     base = dict(data_dir=tempfile.mkdtemp(prefix="pass-"), demo_pass_secret="card-secret", demo_pass_seats=5,
-                admin_emails="boss@example.com", demo_reset_credits=30, signup_credits=5)
+                demo_pass_until="", demo_pass_host_email="", admin_emails="boss@example.com",
+                demo_reset_credits=30, signup_credits=5)
     return Settings(**{**base, **kw})
 
 
