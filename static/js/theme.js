@@ -115,7 +115,7 @@ export function initial(name) {
 
 // ---- the house's light or dark: the device's choice unless you set one (gp_house) ----------------
 // tokens.css: data-house="light|dark" on <html> overrides prefers-color-scheme. Presenter mode
-// forces light while it's on; leaving it comes back here (presenter.js calls applyHouse).
+// keeps whatever is chosen here (it used to force light).
 const HOUSE_KEY = "gp_house";
 
 export function houseMode() {
@@ -133,7 +133,6 @@ export function setHouseMode(mode) {
 
 export function applyHouse() {
   const root = document.documentElement;
-  if (document.body?.classList.contains("presenter")) return;   // presenter keeps the lights up
   const mode = houseMode();
   if (mode) root.dataset.house = mode;
   else delete root.dataset.house;

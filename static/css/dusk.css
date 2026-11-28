@@ -578,7 +578,14 @@
 
     /* Library and the other wide pages use the window; the replay's title card sits in the middle */
     .page.wide { max-width: 1280px; }
-    .pl-captions:has(.intro-card) { left: 8%; right: 8%; }
+    /* The show's name owns the stage while the theme plays: the hosts step back (they fade in
+       with the first line), the card takes the whole desk, and the title is sized by the
+       player's width so a long name wraps to three lines and still fits above the chapter bar. */
+    .pl-captions:has(.intro-card) { left: 8%; right: 8%; top: 12%; justify-content: center; }
+    .pl-hosts { transition: opacity .6s ease; }
+    .pl-hosts:has(~ .pl-captions .intro-card) { opacity: 0; }
+    .pl-captions .ic-title { font-size: clamp(30px, 5.4cqi, 58px); max-width: 16ch; }
+    .pl-captions .ic-sub { font-size: 16px; }
 
     /* New pod: the form on the left; the pod so far and Go live stay beside it */
     .create-page { padding-bottom: 64px; }

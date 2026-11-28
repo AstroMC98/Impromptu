@@ -584,7 +584,7 @@ export async function youView(root) {
           </div>
           <div class="switch-row presenter-row">
             <span class="col grow" id="presenter-label"><strong>Presenter mode</strong>
-              <span class="muted small">Bigger type, lights up, no credits chip. Shift P anywhere.</span></span>
+              <span class="muted small">Bigger type, no credits chip, your light or dark. Shift P anywhere.</span></span>
             <button class="switch" type="button" role="switch" aria-checked="${presenterOn()}" aria-labelledby="presenter-label"
               aria-keyshortcuts="Shift+P" data-presenter></button>
           </div>

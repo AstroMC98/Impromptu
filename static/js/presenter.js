@@ -1,13 +1,12 @@
-// Presenter mode: hide the chrome that isn't the product, bigger type, house locked to light.
+// Presenter mode: hide the chrome that isn't the product, bigger type. The house keeps the
+// light or dark you chose on /you (it used to force light; Marc presents in the dark house too).
 // The flag lives in localStorage (gp_presenter) so it survives a reload; ?presenter=1|0 in the
 // URL sets it and is then stripped. chrome.css does the look: body.presenter hides the credits
-// chip, the dev note and the incoming-dot badge, steps --text-step up, and the house is forced
-// light the way the design system allows (data-house="light" on <html>, tokens.css).
+// chip, the dev note and the incoming-dot badge, and steps --text-step up.
 import { applyHouse, setWorld } from "./theme.js";
 import { store, toast } from "./util.js";
 
 const KEY = "gp_presenter";
-let before = null;     // data-house as it was before presenter forced it, so leaving restores it
 
 export function presenterOn() {
   return store.get(KEY, false) === true;
@@ -31,8 +30,7 @@ export function togglePresenter() {
 function apply(on) {
   const root = document.documentElement;
   document.body.classList.toggle("presenter", on);
-  if (on) root.dataset.house = "light";
-  else applyHouse();                         // back to the chosen look, or the device's
+  applyHouse();                              // the chosen light or dark, or the device's, either way
   // The browser chrome follows the page's background; theme.js repaints it on a world change.
   setWorld(root.dataset.world || "house");
 }
