@@ -18,7 +18,14 @@ export async function loginView(root, { query }) {
     return null;
   }
   const mode = session.options.auth.mode;
-  let creating = query.get("create") === "1";
+  const auth = session.options.auth;
+  const open = auth.open_signups !== false || auth.join === true;   // closed, unless this browser came by a join link
+  // A demo seat (seat3@seat.impromptu.test, password from the Admin page) signs in on the
+  // server, never through Firebase, in any mode (app/passes.py).
+  const isSeat = (email) => !!auth.seat_domain && email.trim().toLowerCase().endsWith(`@${auth.seat_domain}`);
+  let creating = open && query.get("create") === "1";
+  const joinNote = auth.open_signups === false && auth.join ? "This link lets you create an account."
+    : query.get("join") === "expired" ? "That link has expired or been used up. Ask for a new one." : "";
   setWorld("stage");   // signing in happens on the stage, lit tungsten
 
   const render = () => setHtml(root, html`
@@ -30,6 +37,7 @@ export async function loginView(root, { query }) {
         <p class="login-lede">Live podcasts about anything. Call in while they're on air.</p>
         <h1>${creating ? "Create your account" : "Sign in"}</h1>
         <p class="muted">Listen to pods, call in, connect with friends${creating ? ", and create your own with credits" : ""}.</p>
+        ${joinNote ? html`<p class="${auth.join ? "ok" : "error"} login-join" role="status">${joinNote}</p>` : ""}
         ${mode === "firebase" ? html`
           <button class="btn white big block" type="button" data-google>${raw(GOOGLE_G)}Continue with Google</button>
           <div class="or"><span>or</span></div>
@@ -46,15 +54,18 @@ export async function loginView(root, { query }) {
             <button class="btn quiet big block" type="submit">${creating ? "Create account" : "Sign in with email"}</button>
           </form>
           <div class="login-links">
-            <button class="btn link" type="button" data-toggle>${creating ? "Already have an account? Sign in" : "New here? Create an account"}</button>
+            ${open ? html`<button class="btn link" type="button" data-toggle>${creating ? "Already have an account? Sign in" : "New here? Create an account"}</button>`
+              : html`<span class="muted small">New accounts are by invitation right now.</span>`}
             ${creating ? "" : html`<button class="btn link" type="button" data-reset>Forgot password?</button>`}
           </div>` : html`
           <form class="stack" data-dev>
-            <p class="dev-note">${icon("user", 16)}Dev sign-in: any name and email works. Local use only.</p>
+            <p class="dev-note">${icon("user", 16)}Dev sign-in: ${open ? "any name and email works" : "an account's email, or an invited one"}. Local use only.</p>
             <label class="field-label" for="d-name">Your name</label>
             <input id="d-name" class="field" autocomplete="name" maxlength="60" required>
             <label class="field-label" for="d-email">Email</label>
             <input id="d-email" class="field" type="email" autocomplete="email" required>
+            <label class="field-label" for="d-pass" data-seat-only hidden>Seat password</label>
+            <input id="d-pass" class="field" type="password" autocomplete="current-password" data-seat-only hidden>
             <p class="error" role="alert" data-error></p>
             <button class="btn white big block" type="submit">Sign in</button>
           </form>`}
@@ -67,10 +78,11 @@ export async function loginView(root, { query }) {
 
   const finish = async (signIn) => {
     try {
-      await signIn();
+      const r = await signIn();
       await session.load();
       toast(`Welcome, ${session.me?.name || "friend"}.`);
-      navigate(next, { replace: true });
+      // a seat with nowhere particular to go lands where a scanned pass would: the pod on air
+      navigate(next === "/" && r?.landing ? r.landing : next, { replace: true });
     } catch (e) {
       err(e.message);
     }
@@ -86,6 +98,7 @@ export async function loginView(root, { query }) {
           const token = await fb.signInGoogle(fbConfig);
           await api.signInFirebase(token);
         } catch (ex) {
+          if (ex.status === 403) await fb.signOutFirebase(fbConfig).catch(() => {});   // no account here: don't stay half signed in
           throw new Error(ex.status ? ex.message : fb.friendly(ex));
         }
       });
@@ -100,6 +113,11 @@ export async function loginView(root, { query }) {
       const pass = root.querySelector("#l-pass").value;
       const btn = e.currentTarget.querySelector("button[type=submit]");
       btn.disabled = true;
+      if (isSeat(email)) {
+        await finish(() => api.signInSeat(email, pass));
+        btn.disabled = false;
+        return;
+      }
       if (creating) {
         try {
           await fb.createAccount(fbConfig, root.querySelector("#l-name").value.trim(), email, pass);
@@ -119,6 +137,7 @@ export async function loginView(root, { query }) {
           const token = await fb.signInEmail(fbConfig, email, pass);
           await api.signInFirebase(token);
         } catch (ex) {
+          if (ex.status === 403) await fb.signOutFirebase(fbConfig).catch(() => {});
           throw new Error(ex.status ? ex.message : fb.friendly(ex));
         }
       });
@@ -140,12 +159,18 @@ export async function loginView(root, { query }) {
         err(fb.friendly(ex));
       }
     });
+    root.querySelector("#d-email")?.addEventListener("input", (e) => {
+      const seat = isSeat(e.target.value);
+      for (const el of root.querySelectorAll("[data-seat-only]")) el.hidden = !seat;
+      root.querySelector("#d-pass").required = seat;
+      root.querySelector("#d-name").required = !seat;
+    });
     root.querySelector("[data-dev]")?.addEventListener("submit", async (e) => {
       e.preventDefault();
       const name = root.querySelector("#d-name").value.trim();
       const email = root.querySelector("#d-email").value.trim();
       e.currentTarget.querySelector("button").disabled = true;
-      await finish(() => api.signInDev(email, name));
+      await finish(() => isSeat(email) ? api.signInSeat(email, root.querySelector("#d-pass").value) : api.signInDev(email, name));
       const b = root.querySelector("[data-dev] button");
       if (b) b.disabled = false;
     });

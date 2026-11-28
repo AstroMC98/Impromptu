@@ -27,7 +27,19 @@ accounts at once in different browsers. Grant yourself credits on the **Admin** 
 ## Accounts, credits and sharing
 
 - **Accounts** come from Firebase Authentication: Google sign-in, or email and password
-  (the address must be verified before it can sign in).
+  (the address must be verified before it can sign in). `OPEN_SIGNUPS=false` closes the
+  door: only admins, and the emails an admin has invited on the Admin page, can create an
+  account (an invitation is used up by that first sign-in); everyone who already has an
+  account keeps signing in. The Admin page also makes **open-door links** (`/join/<id>`):
+  whoever opens one may create an account until it expires or its uses run out, and
+  removing the link stops it at once.
+- **Demo seats** (`DEMO_PASS_SECRET`, `app/passes.py`) are prepared listener accounts for a
+  room full of judges: a printed QR code (`/pass/<token>`) signs a phone into "Seat N",
+  already connected to the presenter and topped up, and drops it into the pod on air. The
+  Admin page lists every seat with its pass link and an email + password
+  (`seat3@seat.impromptu.test`) for signing in by hand on the login page, and makes all the
+  accounts ahead of time. Tokens and passwords are derived from the secret, so nothing is
+  stored, and everything stops working after `DEMO_PASS_UNTIL`.
 - **Credits.** Creating a pod costs credits: `CREDITS_PER_MINUTE` (default 1) times its
   length, charged when it goes live. Minutes it didn't use come back when it ends
   (all of them if it never got going). Listening, calling in, connecting, and making
@@ -480,6 +492,8 @@ own access control.
 | `SIGNUP_CREDITS` | `0` | credits new accounts start with |
 | `DEMO_RESET_CREDITS` | `30` | demo: the You page's button tops a balance back up to this (never down); `0` hides it |
 | `ADMIN_EMAILS` | | who can grant credits and delete any pod |
+| `OPEN_SIGNUPS` | `true` | `false`: only admins and invited emails (Admin page) can create an account |
+| `DEMO_PASS_SECRET` | | set: demo seats, QR passes and seat passwords (Admin page); `DEMO_PASS_SEATS` (5), `DEMO_PASS_UNTIL`, `DEMO_PASS_HOST_EMAIL` |
 | `TTS_MODEL` | `gemini-3.8-flash-tts` | `gemini-3.8-flash-lite-tts` is faster and cheaper |
 | `SCRIPT_MODEL` | `gemini-3.8-flash` | writes the plan and every segment, describes photos |
 | `SCRIPT_THINKING_LEVEL` | `low` | `medium` writes better jokes but adds latency per segment |

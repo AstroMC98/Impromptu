@@ -40,6 +40,7 @@ export const api = {
   // accounts
   signInFirebase: (id_token) => call("POST", "/api/auth/firebase", { json: { id_token } }),
   signInDev: (email, name) => call("POST", "/api/auth/dev", { json: { email, name } }),
+  signInSeat: (email, password) => call("POST", "/api/auth/seat", { json: { email, password } }),   // a demo seat, by hand
   signOut: () => call("DELETE", "/api/auth/session"),
   me: () => call("GET", "/api/me"),
   ledger: () => call("GET", "/api/me/ledger"),
@@ -148,4 +149,15 @@ export const api = {
   // admin
   adminUsers: (q = "") => call("GET", `/api/admin/users?q=${id(q)}`),
   grant: (uid, amount, note) => call("POST", `/api/admin/users/${id(uid)}/credits`, { json: { amount, note } }),
+  // invitations: who may create an account while OPEN_SIGNUPS is off
+  adminInvites: () => call("GET", "/api/admin/invites"),
+  invite: (email, note) => call("POST", "/api/admin/invites", { json: { email, note } }),
+  uninvite: (email) => call("DELETE", `/api/admin/invites/${id(email)}`),
+  // open-door links: whoever opens /join/<id> may create an account
+  adminLinks: () => call("GET", "/api/admin/links"),
+  makeLink: (note, days, max_uses) => call("POST", "/api/admin/links", { json: { note, days, max_uses } }),
+  dropLink: (linkId) => call("DELETE", `/api/admin/links/${id(linkId)}`),
+  // demo seats: the printed passes, their sign-in details, and making all the accounts ahead of time
+  adminSeats: () => call("GET", "/api/admin/seats"),
+  prepareSeats: () => call("POST", "/api/admin/seats/prepare"),
 };

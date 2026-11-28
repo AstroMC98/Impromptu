@@ -80,6 +80,10 @@ class Settings(BaseSettings):
     firebase_auth_domain: str = ""    # usually PROJECT.firebaseapp.com
     # Comma-separated emails that can grant credits and take pods down.
     admin_emails: str = ""
+    # Who may create an account. true: anyone who signs in gets one. false: only admins and
+    # the emails an admin has invited on the Admin page (app/accounts.py); everyone who
+    # already has an account keeps signing in as before.
+    open_signups: bool = True
     # Signs session cookies. Changing it signs everyone out. Local dev
     # generates one under data_dir.
     session_secret: str = ""

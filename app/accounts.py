@@ -32,6 +32,22 @@ def published(doc: dict) -> bool:
     return not (status == "failed" and doc.get("kind") == "memo" and not doc.get("audio"))
 
 
+class SignupsClosed(Exception):
+    """OPEN_SIGNUPS is off, and this email has neither an account nor an invitation."""
+
+
+def join_link_open(link: dict | None, now: float | None = None) -> bool:
+    """Whether an open-door link (/join/<id>) still admits people: it exists, hasn't expired,
+    and has uses left (max_uses 0 = no limit)."""
+    if not link:
+        return False
+    now = time.time() if now is None else now
+    if float(link.get("expires_at") or 0) <= now:
+        return False
+    max_uses = int(link.get("max_uses") or 0)
+    return max_uses == 0 or int(link.get("uses") or 0) < max_uses
+
+
 @dataclass
 class User:
     uid: str
@@ -50,10 +66,11 @@ class User:
 
 
 class Accounts:
-    def __init__(self, store: Store, admins: set[str], signup_credits: int):
+    def __init__(self, store: Store, admins: set[str], signup_credits: int, open_signups: bool = True):
         self.store = store
         self.admins = admins
         self.signup_credits = signup_credits
+        self.open_signups = open_signups
         self._cache: dict[str, tuple[User, float]] = {}
 
     def _user(self, doc: dict) -> User:
@@ -79,20 +96,38 @@ class Accounts:
         self._cache[uid] = (user, time.monotonic())
         return user
 
-    async def sign_in(self, profile: dict) -> User:
-        """First sign-in creates the account (with any signup credits)."""
+    async def sign_in(self, profile: dict, *, admitted: bool = False, via: str = "") -> User:
+        """First sign-in creates the account (with any signup credits).
+
+        With signups closed, a first sign-in needs an admin's email or an invitation, which
+        it uses up; `admitted` skips that check for callers that have already decided
+        (seat passes, a join link), and `via` says which, for the record. Accounts that
+        exist keep signing in either way."""
         now = time.time()
+        email = (profile.get("email") or "").strip().lower()
+        invite = None
+        if not self.open_signups and not admitted and email not in self.admins:
+            if await self.store.get_user(profile["uid"]) is None:
+                invite = await self.store.get_invite(email) if email else None
+                if invite is None:
+                    raise SignupsClosed("Impromptu isn't taking new accounts right now. Ask an admin to invite you.")
         doc = {
-            "uid": profile["uid"], "email": profile["email"], "name": profile["name"][:60],
+            "uid": profile["uid"], "email": email, "name": profile["name"][:60],
             "photo": profile.get("photo", ""), "credits": 0, "created_at": now, "last_seen": now,
         }
+        if invite:
+            doc["invited_by"] = invite.get("by", "")
+        elif admitted and via:
+            doc["invited_by"] = via
         created = await self.store.create_user(doc)
+        if created and invite:
+            await self.store.delete_invite(email)
         if created and self.signup_credits > 0:
             await self.store.adjust_credits(profile["uid"], self.signup_credits, reason="signup",
                                             note="Welcome credits")
         if not created:
             await self.store.update_user(profile["uid"], {
-                "email": profile["email"], "name": profile["name"][:60],
+                "email": email, "name": profile["name"][:60],
                 "photo": profile.get("photo", ""), "last_seen": now,
             })
         self.forget(profile["uid"])

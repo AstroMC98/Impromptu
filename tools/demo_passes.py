@@ -44,6 +44,7 @@ def main() -> int:
         url = f"{base}/pass/{passes.token(settings, seat)}"
         links.append((seat, url))
         print(f"  Seat {seat}: {url}")
+        print(f"          by hand: {passes.seat_email(seat)}  {passes.password(settings, seat)}")
 
     if args.qr:
         try:

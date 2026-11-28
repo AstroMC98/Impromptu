@@ -15,6 +15,8 @@
 #   ADMIN_EMAILS           required: comma-separated; they can grant credits
 #   FIREBASE_AUTH_DOMAIN   default PROJECT_ID.firebaseapp.com
 #   SIGNUP_CREDITS         default 0 (new accounts are free accounts)
+#   OPEN_SIGNUPS           default true; false: only admins and emails invited on the Admin
+#                          page can create an account (existing accounts keep signing in)
 #   DEMO_RESET_CREDITS     default 30: anyone can top up to this from the You page; 0 turns it off
 #   GEMINI_API_KEY         asked for on the first run if not set; kept in Secret Manager
 #   MEMORY                 default 4Gi: the Cloud Run instance's memory
@@ -38,6 +40,7 @@ FIREBASE_API_KEY="${FIREBASE_API_KEY:?Set FIREBASE_API_KEY (Firebase console > P
 ADMIN_EMAILS="${ADMIN_EMAILS:?Set ADMIN_EMAILS, e.g. you@example.com}"
 FIREBASE_AUTH_DOMAIN="${FIREBASE_AUTH_DOMAIN:-${PROJECT_ID}.firebaseapp.com}"
 SIGNUP_CREDITS="${SIGNUP_CREDITS:-0}"
+OPEN_SIGNUPS="${OPEN_SIGNUPS:-true}"
 DEMO_RESET_CREDITS="${DEMO_RESET_CREDITS:-30}"
 MEMORY="${MEMORY:-4Gi}"     # the live service was raised from 2Gi to 4Gi by hand; keep it there
 # Set here, not by hand on Cloud Run: every deploy replaces all the service's env vars.
@@ -176,6 +179,7 @@ say "Deploying Cloud Run service: $SERVICE ($REGION)"
 ENV_VARS="^|^STORAGE_BACKEND=gcp|GCS_BUCKET=$BUCKET|GCP_PROJECT=$PROJECT_ID|COOKIE_SECURE=true"
 ENV_VARS+="|AUTH_MODE=firebase|FIREBASE_PROJECT_ID=$PROJECT_ID|FIREBASE_API_KEY=$FIREBASE_API_KEY"
 ENV_VARS+="|FIREBASE_AUTH_DOMAIN=$FIREBASE_AUTH_DOMAIN|ADMIN_EMAILS=$ADMIN_EMAILS|SIGNUP_CREDITS=$SIGNUP_CREDITS|DEMO_RESET_CREDITS=$DEMO_RESET_CREDITS"
+ENV_VARS+="|OPEN_SIGNUPS=$OPEN_SIGNUPS"
 ENV_VARS+="|PUBLIC_URL=$PUBLIC_URL|WAKE_QUEUE=$WAKE_QUEUE"
 # Custom voices made here are tagged "prod", so the tidy-up never touches ones made locally
 # on the same Gemini key, and the other way round (app/voices.py).

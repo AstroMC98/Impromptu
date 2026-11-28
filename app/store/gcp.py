@@ -317,6 +317,69 @@ class GcpStore:
         query = self.db.collection("users").order_by("created_at", direction=firestore.Query.DESCENDING).limit(limit)
         return [snap.to_dict() async for snap in query.stream()]
 
+    # ---- invites (document id = lower-cased email, see OPEN_SIGNUPS) ------------------------
+
+    def _invite(self, email: str):
+        key = (email or "").strip().lower()
+        if not key or "/" in key or key in (".", ".."):
+            raise ValueError("bad email")
+        return self.db.collection("invites").document(key)
+
+    async def put_invite(self, invite: dict) -> None:
+        await self._invite(invite["email"]).set(invite)
+
+    async def get_invite(self, email: str) -> dict | None:
+        try:
+            ref = self._invite(email)
+        except ValueError:
+            return None
+        snap = await ref.get()
+        return snap.to_dict() if snap.exists else None
+
+    async def delete_invite(self, email: str) -> None:
+        try:
+            await self._invite(email).delete()
+        except ValueError:
+            return
+
+    async def list_invites(self, limit: int = 500) -> list[dict]:
+        query = self.db.collection("invites").order_by("created_at", direction=firestore.Query.DESCENDING).limit(limit)
+        return [snap.to_dict() async for snap in query.stream()]
+
+    # ---- join links ---------------------------------------------------------------------
+
+    def _link(self, link_id: str):
+        if not re.match(r"^[A-Za-z0-9_-]{1,128}$", link_id or ""):
+            raise ValueError("bad id")
+        return self.db.collection("join_links").document(link_id)
+
+    async def put_join_link(self, link: dict) -> None:
+        await self._link(link["id"]).set(link)
+
+    async def get_join_link(self, link_id: str) -> dict | None:
+        try:
+            ref = self._link(link_id)
+        except ValueError:
+            return None
+        snap = await ref.get()
+        return snap.to_dict() if snap.exists else None
+
+    async def delete_join_link(self, link_id: str) -> None:
+        try:
+            await self._link(link_id).delete()
+        except ValueError:
+            return
+
+    async def list_join_links(self, limit: int = 200) -> list[dict]:
+        query = self.db.collection("join_links").order_by("created_at", direction=firestore.Query.DESCENDING).limit(limit)
+        return [snap.to_dict() async for snap in query.stream()]
+
+    async def count_join_use(self, link_id: str) -> int:
+        ref = self._link(link_id)
+        await ref.update({"uses": firestore.Increment(1)})     # NotFound if the link is gone
+        snap = await ref.get()
+        return int((snap.to_dict() or {}).get("uses", 0))
+
     # ---- briefings (single-field range queries: no composite index needed) -------------------
 
     async def users_due_for_briefing(self, before: float, limit: int = 50) -> list[dict]:

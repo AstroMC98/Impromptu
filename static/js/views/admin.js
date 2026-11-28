@@ -1,6 +1,7 @@
-// /admin — grant demo credits. Admins are the emails in ADMIN_EMAILS. People are tiles;
-// the one you pick stands on a stage with their balance and the grant form (beside the
-// list on a wide window, in a sheet on a phone).
+// /admin — grant demo credits and, while OPEN_SIGNUPS is off, invite the emails that may
+// create an account. Admins are the emails in ADMIN_EMAILS. People are tiles; the one you
+// pick stands on a stage with their balance and the grant form (beside the list on a wide
+// window, in a sheet on a phone).
 import { api } from "../api.js";
 import { shape } from "../cast.js";
 import { material, waiting } from "../components.js";
@@ -27,15 +28,21 @@ export async function adminView(root) {
   let users = [];
   let picked = "";
   let timer = 0;
+  let invites = null;   // {open_signups, invites: [{email, by, note, created_at}]}
+  let links = [];       // open-door links: [{id, path, note, by, created_at, expires_at, max_uses, uses, open}]
+  let seats = null;     // demo seats: {enabled, until, host, host_ready, seats: [{seat, email, password, path, ready, credits, connected}]}
   const el = document.createElement("div");
   el.className = "page-wrap";
   setHtml(el, html`
     ${appHeader({ search: false })}
     <main class="page wide personas-page admin-page">
       <div class="page-title"><div class="col">
-        <h1 class="two">Admin.<span class="ask">Credits for the demo.</span></h1>
+        <h1 class="two">Admin.<span class="ask">Credits and accounts.</span></h1>
         <p class="muted">One credit is about ${1 / session.options.credits_per_minute} minute of pod.</p>
       </div></div>
+      <section class="admin-invites" aria-label="Demo seats" data-seats></section>
+      <section class="admin-invites" aria-label="Who may create an account" data-invites></section>
+      <section class="admin-invites" aria-label="Open-door links" data-links></section>
       <div class="personas-body">
         <div class="personas-lists">
           <label class="sr-only" for="a-q">Search users</label>
@@ -100,6 +107,170 @@ export async function adminView(root) {
     return box;
   };
 
+  /** The demo seats (app/passes.py): one line per printed card, with the pass link, the email
+   *  and password that sign into the seat by hand, and whether the account is ready. */
+  const renderSeats = () => {
+    const box = el.querySelector("[data-seats]");
+    if (!seats) return;
+    if (!seats.enabled) {
+      setHtml(box, html`<div class="form-card"><h2 class="admin-door">Seat passes are off.</h2>
+        <p class="muted">Set DEMO_PASS_SECRET on the server and the printed cards, these seats and their passwords come to life.</p></div>`);
+      return;
+    }
+    const n = seats.seats.length;
+    const allReady = seats.seats.every((s) => s.ready && (s.connected || !seats.host_ready));
+    setHtml(box, html`
+      <div class="form-card">
+        <h2 class="admin-door">${n} seat${n === 1 ? "" : "s"} for the demo${seats.until ? `, until the end of ${seats.until}` : ""}.</h2>
+        <p class="muted">Each printed card signs a phone straight into one of these accounts. A phone that can't scan signs in on the
+          login page with the seat's email and password. Every seat is connected to <strong>${seats.host || "the first admin"}</strong>
+          and topped up to ${session.options.demo_reset_credits || 0} credits.</p>
+        ${seats.host_ready ? "" : html`<p class="error login-join" role="alert">${seats.host || "The presenter"} has no account here yet, so the seats
+          aren't connected to anyone. Sign in with that account once, then prepare the seats again.</p>`}
+        <ul class="admin-invite-list admin-seats">${seats.seats.map((s) => html`
+          <li class="admin-seat">
+            <span class="col admin-seat-who">${shape(s.name, 38)}
+              <span class="col"><strong>${s.name}</strong>
+                <span class="pstage-facts">${s.ready ? `${s.credits} credit${s.credits === 1 ? "" : "s"} · ${s.connected ? "connected" : "not connected"}` : "not made yet"}</span></span></span>
+            <span class="col admin-seat-login">
+              <span class="pstage-facts">Sign in with</span>
+              <code class="admin-code">${s.email}</code>
+              <code class="admin-code">${s.password}</code></span>
+            <span class="row admin-link-actions">
+              <button type="button" class="btn quiet" data-copy="${location.origin}${s.path}">Copy pass link</button>
+              <button type="button" class="btn quiet" data-copy="${s.email}  ${s.password}">Copy sign-in</button></span></li>`)}</ul>
+        <div class="row admin-seat-actions">
+          <button type="button" class="btn ${allReady ? "quiet" : "white"}" data-prepare>${allReady ? "Top up all seats" : "Prepare all seats"}</button>
+          <span class="faint small">${allReady ? "Every seat is made and connected." : "Makes every account now, so the list is complete before the first scan."}</span>
+        </div>
+      </div>`);
+    box.querySelector("[data-prepare]").addEventListener("click", async (ev) => {
+      ev.currentTarget.disabled = true;
+      try {
+        seats = await api.prepareSeats();
+        renderSeats();
+        toast(`All ${seats.seats.length} seats are ready.`);
+        await load(el.querySelector("#a-q").value);
+      } catch (ex) {
+        toast(ex.message);
+        renderSeats();
+      }
+    });
+  };
+  const loadSeats = async () => {
+    seats = await api.adminSeats();
+    // seats are made when a card is scanned; an admin opening this page wants them all there now
+    if (seats.enabled && seats.seats.some((s) => !s.ready || (seats.host_ready && !s.connected))) {
+      seats = await api.prepareSeats();
+    }
+    renderSeats();
+  };
+
+  /** The door: open to everyone, or admins plus the invited emails listed here. */
+  const renderInvites = () => {
+    const box = el.querySelector("[data-invites]");
+    if (!invites) return;
+    const open = invites.open_signups;
+    setHtml(box, html`
+      <div class="form-card">
+        <h2 class="admin-door">${open ? "Anyone can create an account." : "New accounts are by invitation."}</h2>
+        <p class="muted">${open
+          ? "To close the door, set OPEN_SIGNUPS=false on the server. Then only admins, and the emails invited here, can create an account; everyone who already has one keeps signing in."
+          : "Admins can always sign in. Everyone else needs their email on this list before their first sign-in; the invitation is used up by that sign-in."}</p>
+        <form class="admin-invite" data-invite-form>
+          <div class="field-pair">
+            <span class="col"><label class="field-label" for="i-email">Email</label>
+              <input id="i-email" class="field" type="email" autocomplete="off" maxlength="120" required placeholder="someone@example.com"></span>
+            <span class="col"><label class="field-label" for="i-note">Note</label>
+              <input id="i-note" class="field" maxlength="200" placeholder="Judge, 4 Dec"></span>
+          </div>
+          <p class="error" role="alert" data-invite-error></p>
+          <button class="btn white" type="submit">Invite</button>
+        </form>
+        ${invites.invites.length ? html`<ul class="admin-invite-list">${invites.invites.map((i) => html`
+          <li><span class="col"><strong>${i.email}</strong>
+              <span class="pstage-facts">${i.note ? `${i.note} · ` : ""}invited by ${i.by} ${fmtAgo(i.created_at)}</span></span>
+            <button type="button" class="btn quiet" data-uninvite="${i.email}">Remove</button></li>`)}</ul>`
+          : html`<p class="faint small">Nobody is waiting at the door.</p>`}
+      </div>`);
+    box.querySelector("[data-invite-form]").addEventListener("submit", async (ev) => {
+      ev.preventDefault();
+      const errEl = box.querySelector("[data-invite-error]");
+      errEl.textContent = "";
+      try {
+        const email = box.querySelector("#i-email").value.trim();
+        await api.invite(email, box.querySelector("#i-note").value.trim());
+        toast(`${email} can create an account now.`);
+        await loadInvites();
+      } catch (ex) {
+        errEl.textContent = ex.message;
+      }
+    });
+  };
+  const loadInvites = async () => {
+    invites = await api.adminInvites();
+    renderInvites();
+    renderLinks();
+  };
+
+  /** Open-door links: anyone who opens one may create an account, until it expires or runs out. */
+  const fmtLeft = (at) => {
+    const s = Math.max(0, at * 1000 - Date.now()) / 1000;
+    if (s <= 0) return "expired";
+    if (s < 3600) return `${Math.max(1, Math.round(s / 60))} min left`;
+    if (s < 86400 * 2) return `${Math.round(s / 3600)} h left`;
+    return `${Math.round(s / 86400)} days left`;
+  };
+  const renderLinks = () => {
+    const box = el.querySelector("[data-links]");
+    if (!invites || invites.open_signups) { box.replaceChildren(); return; }
+    setHtml(box, html`
+      <div class="form-card">
+        <h2 class="admin-door">Or share a link.</h2>
+        <p class="muted">Anyone who opens one of these can create an account, until it expires or its uses run out. Remove a link and it stops working at once; accounts already made with it stay.</p>
+        <form class="admin-invite" data-link-form>
+          <div class="field-pair">
+            <span class="col"><label class="field-label" for="k-note">Note</label>
+              <input id="k-note" class="field" maxlength="200" placeholder="Judges' table, 4 Dec"></span>
+            <span class="col"><label class="field-label" for="k-days">Good for</label>
+              <select id="k-days" class="field">
+                <option value="1">1 day</option><option value="3">3 days</option><option value="7" selected>7 days</option>
+                <option value="30">30 days</option></select></span>
+            <span class="col"><label class="field-label" for="k-max">Uses</label>
+              <input id="k-max" class="field" type="number" min="0" max="10000" step="1" placeholder="no limit"></span>
+          </div>
+          <p class="error" role="alert" data-link-error></p>
+          <button class="btn white" type="submit">Make a link</button>
+        </form>
+        ${links.length ? html`<ul class="admin-invite-list">${links.map((k) => html`
+          <li><span class="col">
+              <strong class="admin-link-url">${location.origin}${k.path}</strong>
+              <span class="pstage-facts">${k.note ? `${k.note} · ` : ""}${k.uses} use${k.uses === 1 ? "" : "s"}${k.max_uses ? ` of ${k.max_uses}` : ""} · ${k.open ? fmtLeft(k.expires_at) : "closed"} · by ${k.by}</span></span>
+            <span class="row admin-link-actions">
+              <button type="button" class="btn quiet" data-copy="${location.origin}${k.path}">Copy</button>
+              <button type="button" class="btn quiet" data-drop="${k.id}">Remove</button></span></li>`)}</ul>`
+          : html`<p class="faint small">No links yet.</p>`}
+      </div>`);
+    box.querySelector("[data-link-form]").addEventListener("submit", async (ev) => {
+      ev.preventDefault();
+      const errEl = box.querySelector("[data-link-error]");
+      errEl.textContent = "";
+      try {
+        const max = box.querySelector("#k-max").value;
+        const r = await api.makeLink(box.querySelector("#k-note").value.trim(), Number(box.querySelector("#k-days").value), max ? Number(max) : 0);
+        await loadLinks();
+        const url = `${location.origin}${r.link.path}`;
+        try { await navigator.clipboard.writeText(url); toast("Link made and copied."); } catch { toast("Link made. Tap Copy to copy it."); }
+      } catch (ex) {
+        errEl.textContent = ex.message;
+      }
+    });
+  };
+  const loadLinks = async () => {
+    links = (await api.adminLinks()).links;
+    renderLinks();
+  };
+
   const render = () => {
     if (!users.some((u) => u.uid === picked)) picked = users[0]?.uid || "";
     setHtml(el.querySelector("[data-users]"), users.length ? html`
@@ -123,7 +294,38 @@ export async function adminView(root) {
     clearTimeout(timer);
     timer = setTimeout(() => load(e.target.value).catch((ex) => toast(ex.message)), 250);
   });
-  el.addEventListener("click", (e) => {
+  el.addEventListener("click", async (e) => {
+    const cp = e.target.closest("[data-copy]");
+    if (cp) {
+      try { await navigator.clipboard.writeText(cp.dataset.copy); toast("Copied."); } catch { toast("Select it and copy it by hand."); }
+      return;
+    }
+    const drop = e.target.closest("[data-drop]");
+    if (drop) {
+      drop.disabled = true;
+      try {
+        await api.dropLink(drop.dataset.drop);
+        toast("That link no longer works.");
+        await loadLinks();
+      } catch (ex) {
+        toast(ex.message);
+        drop.disabled = false;
+      }
+      return;
+    }
+    const un = e.target.closest("[data-uninvite]");
+    if (un) {
+      un.disabled = true;
+      try {
+        await api.uninvite(un.dataset.uninvite);
+        toast(`${un.dataset.uninvite} is no longer invited.`);
+        await loadInvites();
+      } catch (ex) {
+        toast(ex.message);
+        un.disabled = false;
+      }
+      return;
+    }
     const b = e.target.closest("[data-pick]");
     if (!b) return;
     picked = b.dataset.pick;
@@ -136,6 +338,6 @@ export async function adminView(root) {
   });
 
   render();
-  await load().catch((ex) => toast(ex.message));
+  await Promise.all([loadSeats().then(() => load()), loadInvites(), loadLinks()]).catch((ex) => toast(ex.message));
   return { unmount() { offHead(); clearTimeout(timer); } };
 }

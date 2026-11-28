@@ -11,6 +11,7 @@ GET    /health  /healthz                 (on Cloud Run only /health reaches the 
 GET    /api/options                      voices, presets, templates, sign-in config, you
 POST   /api/auth/firebase {id_token}     sign in with a Firebase ID token
 POST   /api/auth/dev {email, name}       AUTH_MODE=dev only
+POST   /api/auth/seat {email, password}  a demo seat, by hand (passes.py; the QR route is GET|POST /pass/{token})
 DELETE /api/auth/session                 sign out
 GET    /api/me    /api/me/ledger         your account, pending requests, credit history
 POST   /api/me/credits/reset             demo: top your credits back up to DEMO_RESET_CREDITS
@@ -63,6 +64,9 @@ GET    /api/me/music                     music made for you (to reuse as "mine:<
 GET|PUT|DELETE /api/me/intro {show_name, intro_line, music, enabled}   your saved show intro
 GET    /api/admin/users?q=               admin
 POST   /api/admin/users/{uid}/credits {amount, note}   admin
+GET    /api/admin/invites  POST {email, note}  DELETE /api/admin/invites/{email}   admin: who may create an account
+GET    /api/admin/links    POST {note, days, max_uses}  DELETE /api/admin/links/{id}  admin: open-door /join links
+GET    /api/admin/seats    POST /api/admin/seats/prepare   admin: the demo seats, their passes and sign-in details
 GET    /api/briefings                    your briefings (private, kept 48 h), schedule, templates
 POST   /api/briefings {template_id, minutes?, tz}   make one now: it goes live (1 credit / 5 min)
 PUT    /api/briefings/schedule {enabled, time, days, tz, template_id, minutes}   have one ready daily
@@ -132,7 +136,7 @@ from . import memory
 from . import notebook
 from . import notes as notes_mod
 from . import passes as passes_mod
-from .accounts import Accounts, User, published
+from .accounts import Accounts, SignupsClosed, User, join_link_open as _join_link_open, published
 from .auth import COOKIE, SESSION_MAX_AGE, Auth, AuthError, client_ip, same_origin
 from . import stats as stats_mod
 from . import briefing
@@ -186,7 +190,7 @@ _TOKEN = re.compile(r"^[A-Za-z0-9]{6,40}$")
 
 store = make_store(settings)
 auth = Auth(settings)
-accounts = Accounts(store, settings.admins, settings.signup_credits)
+accounts = Accounts(store, settings.admins, settings.signup_credits, settings.open_signups)
 rooms = Rooms()
 renders = memo_mod.Renders(settings.max_renders)
 library = Library.load(settings.music_dir)
@@ -757,6 +761,11 @@ async def options(request: Request) -> dict:
         "research_max_per_show": settings.research_max_per_show,
         "auth": {
             "mode": auth.mode,
+            "open_signups": settings.open_signups,     # false: new accounts need an admin's invitation...
+            # ...or a join link, which this browser carries
+            "join": bool(not settings.open_signups and await _join_link(request)),
+            # demo seats sign in with email + password on the login page too (passes.py)
+            "seat_domain": passes_mod.SEAT_DOMAIN if passes_mod.enabled(settings) else "",
             "firebase": {
                 "apiKey": settings.firebase_api_key,
                 "authDomain": settings.firebase_auth_domain or f"{settings.firebase_project_id}.firebaseapp.com",
@@ -785,6 +794,50 @@ class DevSignIn(BaseModel):
     name: str = Field(default="", max_length=60)
 
 
+JOIN_COOKIE = "join"
+JOIN_COOKIE_SECONDS = 24 * 3600
+_JOIN_ID = re.compile(r"^[A-Za-z0-9_-]{8,128}$")
+
+
+async def _join_link(request: Request) -> dict | None:
+    """The open join link named by the browser's join cookie (set by /join/<id>), if any."""
+    link_id = request.cookies.get(JOIN_COOKIE, "")
+    if not _JOIN_ID.match(link_id):
+        return None
+    link = await store.get_join_link(link_id)
+    return link if _join_link_open(link) else None
+
+
+async def _admit(profile: dict, request: Request) -> tuple[User, dict | None]:
+    """Sign a verified profile in. With signups closed, a join link the browser carries
+    admits a newcomer (and is counted); otherwise accounts.sign_in applies the rules."""
+    link = await _join_link(request) if not settings.open_signups else None
+    newcomer = link is not None and await store.get_user(profile["uid"]) is None
+    try:
+        user = await accounts.sign_in(profile, admitted=link is not None, via=f"link:{link['id']}" if link else "")
+    except SignupsClosed as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    if newcomer:
+        try:
+            await store.count_join_use(link["id"])
+        except Exception:                       # the link was removed mid-way: they're in anyway
+            log.warning("join link %s could not be counted", link["id"])
+    return user, link
+
+
+@app.get("/join/{link_id}", include_in_schema=False)
+async def join(link_id: str, request: Request) -> RedirectResponse:
+    """An open-door link from the Admin page: remember it in a cookie and send the visitor
+    to sign-in, where creating an account is allowed for them."""
+    link = await store.get_join_link(link_id) if _JOIN_ID.match(link_id) else None
+    if not _join_link_open(link):
+        return RedirectResponse("/login?join=expired", status_code=303)
+    res = RedirectResponse("/login?create=1", status_code=303)
+    res.set_cookie(JOIN_COOKIE, link_id, max_age=JOIN_COOKIE_SECONDS, httponly=True, samesite="lax",
+                   secure=auth.secure, path="/")
+    return res
+
+
 @app.post("/api/auth/firebase")
 async def sign_in_firebase(body: FirebaseSignIn, request: Request) -> JSONResponse:
     _require_origin(request)
@@ -794,9 +847,11 @@ async def sign_in_firebase(body: FirebaseSignIn, request: Request) -> JSONRespon
         profile = await auth.verify_firebase(body.id_token)
     except AuthError as exc:
         raise HTTPException(status_code=401, detail=str(exc)) from exc
-    user = await accounts.sign_in(profile)
+    user, link = await _admit(profile, request)
     res = JSONResponse({"me": user.me()})
     _set_session(res, user.uid)
+    if link:
+        res.delete_cookie(JOIN_COOKIE, path="/")
     return res
 
 
@@ -808,11 +863,13 @@ async def sign_in_dev(body: DevSignIn, request: Request) -> JSONResponse:
     email = body.email.strip().lower()
     if not re.match(r"^[^@\s]+@[^@\s]+\.[^@\s]+$", email):
         raise HTTPException(status_code=422, detail="That doesn't look like an email address.")
-    user = await accounts.sign_in({
+    user, link = await _admit({
         "uid": Auth.dev_uid(email), "email": email, "name": body.name.strip() or email.split("@")[0],
-    })
+    }, request)
     res = JSONResponse({"me": user.me()})
     _set_session(res, user.uid)
+    if link:
+        res.delete_cookie(JOIN_COOKIE, path="/")
     return res
 
 
@@ -826,6 +883,11 @@ button{{background:#14161D;color:#fff}}a.q{{background:#EFF0F5;color:#14161D}}</
 <form method="post" action="/pass/{token}"><button type="submit">Take seat {seat}</button></form><a class="q" href="/">Keep my account</a></main></body></html>"""
 
 
+def _seat_cookie(res: Response, uid: str) -> None:
+    res.set_cookie(COOKIE, auth.issue_session(uid), max_age=passes_mod.cookie_max_age(settings, SESSION_MAX_AGE),
+                   httponly=True, samesite="lax", secure=auth.secure, path="/")
+
+
 async def _take_seat(token: str, request: Request) -> RedirectResponse:
     seat = passes_mod.seat_for(settings, token)
     if seat is None:
@@ -835,8 +897,29 @@ async def _take_seat(token: str, request: Request) -> RedirectResponse:
     user = await passes_mod.admit(store, accounts, settings, seat)
     res = RedirectResponse(await passes_mod.landing(store, rooms, settings), status_code=303)
     res.headers["Cache-Control"] = "no-store"
-    res.set_cookie(COOKIE, auth.issue_session(user.uid), max_age=passes_mod.cookie_max_age(settings, SESSION_MAX_AGE),
-                   httponly=True, samesite="lax", secure=auth.secure, path="/")
+    _seat_cookie(res, user.uid)
+    return res
+
+
+class SeatSignIn(BaseModel):
+    email: str = Field(min_length=3, max_length=120)
+    password: str = Field(min_length=1, max_length=80)
+
+
+@app.post("/api/auth/seat")
+async def sign_in_seat(body: SeatSignIn, request: Request) -> JSONResponse:
+    """A demo seat by hand, for a phone that can't scan its card: the seat's email and the
+    password the Admin page shows (passes.py). Works in every AUTH_MODE, since seats never
+    go through Firebase; same limits and expiry as the QR route."""
+    _require_origin(request)
+    if not SIGN_IN_LIMIT.take(_ip(request)):
+        raise HTTPException(status_code=429, detail="Too many sign-in attempts. Wait a minute.")
+    seat = passes_mod.seat_for_login(settings, body.email, body.password)
+    if seat is None:
+        raise HTTPException(status_code=401, detail="That seat and password don't match, or the seats have closed.")
+    user = await passes_mod.admit(store, accounts, settings, seat)
+    res = JSONResponse({"me": user.me(), "landing": await passes_mod.landing(store, rooms, settings)})
+    _seat_cookie(res, user.uid)
     return res
 
 
@@ -1583,6 +1666,105 @@ async def admin_grant(uid: str, body: CreditGrant, request: Request) -> dict:
     except KeyError as exc:
         raise HTTPException(status_code=404, detail="No such account.") from exc
     return {"credits": balance}
+
+
+class InviteIn(BaseModel):
+    email: str = Field(min_length=3, max_length=120)
+    note: str = Field(default="", max_length=200)
+
+
+def _invite_email(raw: str) -> str:
+    email = raw.strip().lower()
+    if not re.match(r"^[^@\s/]+@[^@\s/]+\.[^@\s/]+$", email):
+        raise HTTPException(status_code=422, detail="That doesn't look like an email address.")
+    return email
+
+
+@app.get("/api/admin/invites")
+async def admin_invites(request: Request) -> dict:
+    await require_admin(request)
+    return {"open_signups": settings.open_signups, "invites": await store.list_invites(limit=500)}
+
+
+@app.post("/api/admin/invites")
+async def admin_invite(body: InviteIn, request: Request) -> dict:
+    """Clear an email to create an account while OPEN_SIGNUPS is off. The invitation is
+    used up by that person's first sign-in (accounts.sign_in)."""
+    _require_origin(request)
+    admin = await require_admin(request)
+    email = _invite_email(body.email)
+    if await store.find_user_by_email(email):
+        raise HTTPException(status_code=409, detail="They already have an account.")
+    invite = {"email": email, "by": admin.email, "note": body.note.strip(), "created_at": time.time()}
+    await store.put_invite(invite)
+    return {"invite": invite}
+
+
+@app.delete("/api/admin/invites/{email}")
+async def admin_uninvite(email: str, request: Request) -> dict:
+    _require_origin(request)
+    await require_admin(request)
+    await store.delete_invite(_invite_email(email))
+    return {"ok": True}
+
+
+class JoinLinkIn(BaseModel):
+    note: str = Field(default="", max_length=200)
+    days: float = Field(default=7, gt=0, le=90)          # how long the link admits people
+    max_uses: int = Field(default=0, ge=0, le=10_000)    # 0: no limit
+
+
+def _link_out(link: dict) -> dict:
+    return {**link, "path": f"/join/{link['id']}", "open": _join_link_open(link)}
+
+
+@app.get("/api/admin/links")
+async def admin_links(request: Request) -> dict:
+    await require_admin(request)
+    return {"open_signups": settings.open_signups, "links": [_link_out(l) for l in await store.list_join_links()]}
+
+
+@app.post("/api/admin/links")
+async def admin_make_link(body: JoinLinkIn, request: Request) -> dict:
+    """An open-door link: whoever opens /join/<id> before it expires (and while it has uses
+    left) may create an account, with signups otherwise closed."""
+    _require_origin(request)
+    admin = await require_admin(request)
+    now = time.time()
+    link = {"id": secrets.token_urlsafe(16), "by": admin.email, "note": body.note.strip(), "created_at": now,
+            "expires_at": now + body.days * 86400, "max_uses": body.max_uses, "uses": 0}
+    await store.put_join_link(link)
+    return {"link": _link_out(link)}
+
+
+@app.delete("/api/admin/links/{link_id}")
+async def admin_drop_link(link_id: str, request: Request) -> dict:
+    _require_origin(request)
+    await require_admin(request)
+    if not _JOIN_ID.match(link_id):
+        raise HTTPException(status_code=404, detail="No such link.")
+    await store.delete_join_link(link_id)
+    return {"ok": True}
+
+
+@app.get("/api/admin/seats")
+async def admin_seats(request: Request) -> dict:
+    """The demo seats (passes.py): each one's pass link, sign-in email and password, and
+    whether its account is made, topped up and connected to the presenter yet."""
+    await require_admin(request)
+    return await passes_mod.overview(store, accounts, settings)
+
+
+@app.post("/api/admin/seats/prepare")
+async def admin_prepare_seats(request: Request) -> dict:
+    """Make every seat's account now (credits, connection), so they're all there before the
+    first card is scanned. Safe to repeat: it only tops up."""
+    _require_origin(request)
+    await require_admin(request)
+    if not passes_mod.enabled(settings):
+        raise HTTPException(status_code=409, detail="Seat passes are off: DEMO_PASS_SECRET isn't set on this server.")
+    await passes_mod.prepare(store, accounts, settings)
+    return await passes_mod.overview(store, accounts, settings)
 
 
 # ---- personal briefings (see briefing.py and watch.py) ---------------------------------------

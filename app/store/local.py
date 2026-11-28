@@ -22,6 +22,7 @@ import time
 import uuid
 from collections import defaultdict
 from pathlib import Path
+from urllib.parse import quote
 
 from starlette.responses import FileResponse, Response
 
@@ -73,7 +74,9 @@ class LocalStore:
         self.users = Path(data_dir) / "users"
         self.albums = Path(data_dir) / "albums"
         self.subs = Path(data_dir) / "subscriptions"
-        for d in (self.root, self.users, self.albums, self.subs):
+        self.invites = Path(data_dir) / "invites"
+        self.links = Path(data_dir) / "join-links"
+        for d in (self.root, self.users, self.albums, self.subs, self.invites, self.links):
             d.mkdir(parents=True, exist_ok=True)
         self._credit_locks: dict[str, asyncio.Lock] = defaultdict(asyncio.Lock)
 
@@ -344,6 +347,79 @@ class LocalStore:
             users.sort(key=lambda u: u.get("created_at", 0), reverse=True)
             return users[:limit]
         return await asyncio.to_thread(run)
+
+    # ---- invites (one file per email, see OPEN_SIGNUPS) ----------------------------------
+
+    def _ifile(self, email: str) -> Path:
+        key = (email or "").strip().lower()
+        if not key or key in (".", ".."):
+            raise ValueError("bad email")
+        return self.invites / (quote(key, safe="@+-_") + ".json")   # quote is one-to-one
+
+    async def put_invite(self, invite: dict) -> None:
+        await asyncio.to_thread(_atomic_write, self._ifile(invite["email"]), _dump(invite))
+
+    async def get_invite(self, email: str) -> dict | None:
+        try:
+            path = self._ifile(email)
+        except ValueError:
+            return None
+        return await asyncio.to_thread(_read_json, path)
+
+    async def delete_invite(self, email: str) -> None:
+        try:
+            path = self._ifile(email)
+        except ValueError:
+            return
+        await asyncio.to_thread(path.unlink, True)
+
+    async def list_invites(self, limit: int = 500) -> list[dict]:
+        def run() -> list[dict]:
+            docs = [d for p in self.invites.glob("*.json") if (d := _read_json(p))]
+            docs.sort(key=lambda d: d.get("created_at", 0), reverse=True)
+            return docs[:limit]
+        return await asyncio.to_thread(run)
+
+    # ---- join links (one file each) ------------------------------------------------------
+
+    def _lfile(self, link_id: str) -> Path:
+        return self.links / (_safe(link_id) + ".json")
+
+    async def put_join_link(self, link: dict) -> None:
+        await asyncio.to_thread(_atomic_write, self._lfile(link["id"]), _dump(link))
+
+    async def get_join_link(self, link_id: str) -> dict | None:
+        try:
+            path = self._lfile(link_id)
+        except ValueError:
+            return None
+        return await asyncio.to_thread(_read_json, path)
+
+    async def delete_join_link(self, link_id: str) -> None:
+        try:
+            path = self._lfile(link_id)
+        except ValueError:
+            return
+        await asyncio.to_thread(path.unlink, True)
+
+    async def list_join_links(self, limit: int = 200) -> list[dict]:
+        def run() -> list[dict]:
+            docs = [d for p in self.links.glob("*.json") if (d := _read_json(p))]
+            docs.sort(key=lambda d: d.get("created_at", 0), reverse=True)
+            return docs[:limit]
+        return await asyncio.to_thread(run)
+
+    async def count_join_use(self, link_id: str) -> int:
+        async with self._credit_locks[f"join:{link_id}"]:
+            def run() -> int:
+                path = self._lfile(link_id)
+                doc = _read_json(path)
+                if doc is None:
+                    raise KeyError(link_id)
+                doc["uses"] = int(doc.get("uses", 0)) + 1
+                _atomic_write(path, _dump(doc))
+                return doc["uses"]
+            return await asyncio.to_thread(run)
 
     # ---- briefings ---------------------------------------------------------------------------
 

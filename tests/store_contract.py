@@ -84,6 +84,38 @@ async def contract(store, tag: str) -> list[str]:
             pass
     await check("users, credit transaction, ledger, a show's ledger entries, demo top-up", users)
 
+    async def invites() -> None:
+        e1, e2 = f"inv1-{run}@x.com", f"inv2-{run}@x.com"
+        await store.put_invite({"email": e1, "by": "boss@x.com", "note": "judge", "created_at": time.time() - 5})
+        await store.put_invite({"email": e2, "by": "boss@x.com", "note": "", "created_at": time.time()})
+        assert (await store.get_invite(e1.upper()))["note"] == "judge"       # case-insensitive
+        assert await store.get_invite(f"nobody-{run}@x.com") is None
+        listed = [i["email"] for i in await store.list_invites()]
+        assert listed.index(e2) < listed.index(e1)                             # newest first
+        await store.delete_invite(e1)
+        assert await store.get_invite(e1) is None
+        await store.delete_invite(e1)                                          # already gone: no error
+        await store.delete_invite(e2)
+        assert all(i["email"] not in (e1, e2) for i in await store.list_invites())
+    await check("invites: by email, case-insensitive, newest first, removable", invites)
+
+    async def join_links() -> None:
+        k1, k2 = f"k1-{run}", f"k2-{run}"
+        base = {"by": "boss@x.com", "note": "", "expires_at": time.time() + 60, "max_uses": 0, "uses": 0}
+        await store.put_join_link({**base, "id": k1, "created_at": time.time() - 5})
+        await store.put_join_link({**base, "id": k2, "created_at": time.time()})
+        assert (await store.get_join_link(k1))["uses"] == 0
+        assert await store.count_join_use(k1) == 1 and await store.count_join_use(k1) == 2
+        assert (await store.get_join_link(k1))["uses"] == 2
+        listed = [k["id"] for k in await store.list_join_links()]
+        assert listed.index(k2) < listed.index(k1)                            # newest first
+        assert await store.get_join_link(f"nope-{run}") is None
+        await store.delete_join_link(k1)
+        assert await store.get_join_link(k1) is None
+        await store.delete_join_link(k1)                                      # already gone: no error
+        await store.delete_join_link(k2)
+    await check("join links: counted uses, newest first, removable", join_links)
+
     async def items():
         await store.put_item(u1, "personas", {"id": "p1", "name": "Maya", "context": "secret " * 2000, "created_at": 1})
         await store.put_item(u1, "personas", {"id": "p2", "name": "Ben", "created_at": 2})

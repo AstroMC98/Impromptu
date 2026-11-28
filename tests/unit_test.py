@@ -23,7 +23,7 @@ from app import editing as ed  # noqa: E402
 from app import prompts, sources  # noqa: E402
 from app.catalog import VOICE_GENDER, VOICES  # noqa: E402
 from app.cohost import cast_cohost  # noqa: E402
-from app.accounts import Accounts, published  # noqa: E402
+from app.accounts import Accounts, SignupsClosed, published  # noqa: E402
 from app.audio import Mp3Writer, PcmWindow  # noqa: E402
 from app.auth import Auth, AuthError  # noqa: E402
 from app.store import InsufficientCredits  # noqa: E402
@@ -192,6 +192,49 @@ async def _():
     assert (await acc.get("ann")).credits == 2
     reasons = [e["reason"] for e in await s.ledger("ann")]
     assert sorted(reasons) == ["pod", "signup"]
+
+
+@check("closed signups: existing accounts and admins get in, an invitation gets in once, strangers are refused")
+async def _():
+    s = LocalStore(tempfile.mkdtemp(prefix="acct-"))
+    opened = Accounts(s, admins={"boss@example.com"}, signup_credits=5)
+    await opened.sign_in({"uid": "ann", "email": "ann@example.com", "name": "Ann"})
+    acc = Accounts(s, admins={"boss@example.com"}, signup_credits=5, open_signups=False)
+    assert (await acc.sign_in({"uid": "ann", "email": "ann@example.com", "name": "Ann"})).uid == "ann"   # already in
+    assert (await acc.sign_in({"uid": "boss", "email": "Boss@Example.com", "name": "Boss"})).admin      # admins always
+    try:
+        await acc.sign_in({"uid": "zed", "email": "zed@example.com", "name": "Zed"})
+        raise AssertionError("a stranger got an account")
+    except SignupsClosed:
+        pass
+    assert await s.get_user("zed") is None
+    await s.put_invite({"email": "zed@example.com", "by": "boss@example.com", "note": "judge", "created_at": 1.0})
+    assert [i["email"] for i in await s.list_invites()] == ["zed@example.com"]
+    zed = await acc.sign_in({"uid": "zed", "email": "Zed@Example.com", "name": "Zed"})
+    doc = await s.get_user("zed")
+    assert zed.credits == 5 and doc["invited_by"] == "boss@example.com" and doc["email"] == "zed@example.com"
+    assert await s.get_invite("zed@example.com") is None                                             # used up
+    assert (await acc.sign_in({"uid": "zed", "email": "zed@example.com", "name": "Zed"})).uid == "zed"  # still in
+    # a seat pass has already decided, so it gets its account whatever the setting
+    seat = await acc.sign_in({"uid": "seat-1", "email": "seat1@seats.test", "name": "Seat 1"}, admitted=True)
+    assert seat.uid == "seat-1"
+    # an odd email never reaches the file system as a path
+    assert await s.get_invite("../x") is None and await s.get_invite("") is None
+    await s.delete_invite("")
+    # a join link admits whoever carries it, is counted per new account, and closes when spent or expired
+    from app.accounts import join_link_open as _join_link_open
+    link = {"id": "abcdefgh1234", "by": "boss@example.com", "note": "", "created_at": 1.0,
+            "expires_at": 10_000.0, "max_uses": 2, "uses": 0}
+    await s.put_join_link(link)
+    assert _join_link_open(link, now=5_000.0) and not _join_link_open(link, now=10_000.0)
+    assert await s.count_join_use("abcdefgh1234") == 1 and await s.count_join_use("abcdefgh1234") == 2
+    assert not _join_link_open(await s.get_join_link("abcdefgh1234"), now=5_000.0)     # spent
+    assert _join_link_open({**link, "max_uses": 0, "uses": 99}, now=5_000.0)             # no limit
+    via = await acc.sign_in({"uid": "kim", "email": "kim@example.com", "name": "Kim"}, admitted=True, via="link:abcdefgh1234")
+    assert via.credits == 5 and (await s.get_user("kim"))["invited_by"] == "link:abcdefgh1234"
+    assert await s.get_join_link("../x") is None
+    await s.delete_join_link("abcdefgh1234")
+    assert await s.get_join_link("abcdefgh1234") is None
 
 
 @check("demo reset tops a balance up to the target, never down, and the account cache sees it")
@@ -3691,6 +3734,49 @@ async def _():
     acc2 = Accounts(s2, lone.admins, lone.signup_credits)
     first = await passes.admit(s2, acc2, lone, 1)
     assert first.credits == 30 and await acc2.connection_ids("seat-1") == []
+
+
+@check("seat passes: every seat has a derived password that signs it in by hand, under the same rules as the card")
+def _():
+    from app import passes
+    st = _pass_settings()
+    pw = passes.password(st, 3)
+    assert len(pw) == 8 and set(pw) <= set(passes.PASSWORD_ALPHABET) and pw == passes.password(st, 3)
+    assert pw != passes.password(st, 4) and pw != passes.password(_pass_settings(demo_pass_secret="another"), 3)
+    assert passes.seat_for_login(st, "seat3@seat.impromptu.test", pw) == 3
+    assert passes.seat_for_login(st, "  SEAT3@Seat.Impromptu.TEST ", pw.upper()) == 3     # typed from a card
+    assert passes.seat_for_login(st, "seat3@seat.impromptu.test", passes.password(st, 4)) is None
+    assert passes.seat_for_login(st, "seat9@seat.impromptu.test", pw) is None            # seat 9 of 5
+    assert passes.seat_for_login(st, "seat3@example.com", pw) is None                    # not a seat address
+    assert passes.seat_for_login(st, "", "") is None and passes.seat_for_login(st, "seat3@seat.impromptu.test", "") is None
+    dated = _pass_settings(demo_pass_until="2026-12-05")
+    import calendar
+    end = calendar.timegm(time.strptime("2026-12-06", "%Y-%m-%d"))
+    assert passes.seat_for_login(dated, "seat2@seat.impromptu.test", passes.password(dated, 2), now=end - 1) == 2
+    assert passes.seat_for_login(dated, "seat2@seat.impromptu.test", passes.password(dated, 2), now=end) is None
+    assert passes.seat_for_login(_pass_settings(demo_pass_secret=""), "seat2@seat.impromptu.test", "anything") is None
+
+
+@check("seat passes: preparing makes every seat at once, and the overview shows each one's link, sign-in and state")
+async def _():
+    from app import passes
+    st = _pass_settings()
+    s = LocalStore(st.data_dir)
+    acc = Accounts(s, st.admins, st.signup_credits)
+    before = await passes.overview(s, acc, st)
+    assert before["enabled"] and not before["host_ready"] and [x["ready"] for x in before["seats"]] == [False] * 5
+    assert before["seats"][2]["email"] == "seat3@seat.impromptu.test" and before["seats"][2]["password"] == passes.password(st, 3)
+    assert before["seats"][2]["path"] == f"/pass/{passes.token(st, 3)}" and before["seats"][2]["credits"] == 0
+    await acc.sign_in({"uid": "boss", "email": "boss@example.com", "name": "The Presenter"})
+    made = await passes.prepare(s, acc, st)
+    assert [u.uid for u in made] == [f"seat-{n}" for n in range(1, 6)]
+    after = await passes.overview(s, acc, st)
+    assert after["host"] == "boss@example.com" and after["host_ready"]
+    assert all(x["ready"] and x["connected"] and x["credits"] == 30 for x in after["seats"])
+    assert sorted(await acc.connection_ids("boss")) == [f"seat-{n}" for n in range(1, 6)]
+    off = _pass_settings(demo_pass_secret="")      # (a bare Settings() would read DEMO_PASS_SECRET from .env)
+    assert (await passes.overview(s, acc, off))["enabled"] is False and (await passes.overview(s, acc, off))["seats"] == []
+    assert await passes.prepare(s, acc, off) == []
 
 
 def main() -> int:
