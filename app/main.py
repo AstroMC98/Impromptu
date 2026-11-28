@@ -813,15 +813,20 @@ async def _admit(profile: dict, request: Request) -> tuple[User, dict | None]:
     admits a newcomer (and is counted); otherwise accounts.sign_in applies the rules."""
     link = await _join_link(request) if not settings.open_signups else None
     newcomer = link is not None and await store.get_user(profile["uid"]) is None
+    if newcomer:
+        # Reserve the use before the account exists: the count is atomic (Firestore Increment,
+        # a lock locally), so a burst of newcomers can't all squeeze through a link's last use.
+        # A sign-in that fails after this keeps its use; the count errs on the closed side.
+        try:
+            used = await store.count_join_use(link["id"])
+        except Exception as exc:                # the link was removed mid-way
+            raise HTTPException(status_code=403, detail="That link has expired or been used up. Ask for a new one.") from exc
+        if int(link.get("max_uses") or 0) and used > int(link["max_uses"]):
+            raise HTTPException(status_code=403, detail="That link has been used up. Ask for a new one.")
     try:
         user = await accounts.sign_in(profile, admitted=link is not None, via=f"link:{link['id']}" if link else "")
     except SignupsClosed as exc:
         raise HTTPException(status_code=403, detail=str(exc)) from exc
-    if newcomer:
-        try:
-            await store.count_join_use(link["id"])
-        except Exception:                       # the link was removed mid-way: they're in anyway
-            log.warning("join link %s could not be counted", link["id"])
     return user, link
 
 
