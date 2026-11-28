@@ -12,10 +12,11 @@ hosts never stop talking unless a rewrite is needed. Only ~low_water_seconds of
 audio sit ahead of the live playhead (see app/clock.py), which is what lets a
 call-in land in the show within roughly one segment.
 
-Interruptions (the producer cutting in): everything in flight is stopped, the
-timeline is rewound to exactly what the listener heard, a pre-voiced reaction plays
-at once, and a short answer (a "detour") is written and voiced. Then the show picks
-the thread back up, goes deeper, skips ahead, or follows a new plan.
+The producer can talk to the hosts mid-show (ask, go deeper, steer, move on). Nothing
+is cut: like a call-in, the note is taken at the next segment boundary. The segment
+on air finishes; the next one (rewritten if it was already written and the rewrite
+can land in time) finishes the thought and turns toward the note, the way hosts do
+when the booth says something in their ear. A steer re-plans the rest meanwhile.
 
 The runner only generates. It never touches a socket or the database: events
 and audio go to a RoomPort (app/room.py), which caches, fans out and persists
@@ -34,7 +35,6 @@ import asyncio
 import contextlib
 import logging
 import math
-import random
 import re
 import time
 from dataclasses import asdict, dataclass, field
@@ -85,7 +85,7 @@ SPEECH_STALL_SECONDS = 15.0     # speech that stops streaming this long is skipp
 SPEECH_AHEAD = 3                # lines voiced at once: the one playing and a couple ahead
 LINE_TRIES = 3                  # a line whose audio never starts (an error, or silence) is asked for again
 LINE_GAP_SECONDS = 0.12         # a breath between lines (each line is voiced on its own)
-STINGER_BEAT_SECONDS = 0.25     # the pause between a host being cut off and their reaction to it
+CLOSE_BEAT_SECONDS = 0.6        # the pause before the pre-voiced close, when a show has to stop
 TURN_HEADROOM_SECONDS = 4.0    # voicing by turn: audio kept in hand beyond the time speech takes to start
 # A rewrite costs a writer call plus the wait for first audio. Both are measured as the
 # show runs; these are the starting guesses, and the margin covers a slow call.
@@ -93,11 +93,9 @@ WRITE_SECONDS_GUESS = 8.0
 SPEECH_LAG_GUESS = 3.0
 REWRITE_MARGIN_SECONDS = 2.0
 
-# Interruptions: how long each kind of answer is, in seconds of speech and in lines.
-INTERJECTION_SECONDS = {"ask": 30, "deeper": 25, "steer": 20, "move_on": 8}
-INTERJECTION_LINES = {"ask": 4, "deeper": 3, "steer": 3, "move_on": 2}
+# The producer's notes to the hosts (ask, deeper, steer, move_on).
 DEEPER_MINUTES = 1.5            # "go deeper" gives the current beat this much more time
-VOICED_KEPT = 12                # recent segments kept, so an interruption can rewind them
+DIRECTION_EXTRA_LINES = 2       # the segment that turns toward a note gets this much more room
 ASIDE = re.compile(r"\|[^|]*\|")   # |no way| interjections, as the captions handle them
 ASIDE_NOTE = "a quick, natural reaction"     # how the other host says one
 ASIDE_CHUNK = 9600                 # bytes: a line mixed with its reactions is pushed in pieces this size
@@ -144,7 +142,7 @@ def split_asides(text: str) -> tuple[str, list[tuple[float, str]]]:
     return main, asides
 
 
-READY, STALE, STOPPED, INTERRUPTED = "ready", "stale", "stopped", "interrupted"
+READY, STALE, STOPPED = "ready", "stale", "stopped"
 
 
 class RoomPort(Protocol):
@@ -153,7 +151,6 @@ class RoomPort(Protocol):
 
     def publish(self, event: dict) -> None: ...
     def push_audio(self, seq: int, pcm: bytes) -> None: ...
-    def truncate(self, at: int, keep_seq: int, cut: dict | None) -> None: ...
 
 
 @dataclass
@@ -181,10 +178,12 @@ class Comment:
 
 @dataclass
 class Interrupt:
+    """A note from the producer to the hosts. Taken at the next segment boundary the way
+    a call-in is: the hosts are never cut off."""
     kind: str                   # ask | deeper | steer | move_on
     text: str = ""
-    at: int = 0                 # the sample where the listener stopped hearing the show
-    cut_line: str = ""          # the line they were hearing then
+    at: int = 0                 # the producer's playhead (samples) when they said it
+    applied: bool = False       # what it does to the plan has been done
 
 
 @dataclass
@@ -215,28 +214,11 @@ class Draft:
     branch: str = "main"        # main | detour (part of an answer to an interruption)
     interrupt: dict | None = None   # on detour segments: {kind, text}
     bridged: bool = False       # its writer was told to pick the thread back up
+    direction: Interrupt | None = None   # the producer's note this segment turns toward
 
 
 def _spoken_words(lines: list[Line]) -> int:
     return sum(len(VOCAL_TAG.sub("", ln.text).split()) for ln in lines)
-
-
-def _lines_heard(lines: list[Line], fraction: float, starts: list[int] | None = None, offset: int = 0) -> int:
-    """How many lines of a segment the listener had started hearing, `fraction` of the
-    way (`offset` samples) through its audio. With the lines' real starts, exactly;
-    without them, weighted by spoken length as the captions are (static/js/live/store.js),
-    so the server and every screen cut at the same line."""
-    if starts:
-        return max(1, min(len(lines), sum(1 for s in starts if s <= offset)))
-    weights = [max(8, len(" ".join(ASIDE.sub("", VOCAL_TAG.sub("", ln.text)).split()))) for ln in lines]
-    target = fraction * sum(weights)
-    heard, start = 0, 0.0
-    for w in weights:
-        if start >= target:
-            break
-        heard += 1
-        start += w
-    return max(1, heard)
 
 
 async def _collect(stream) -> bytes:
@@ -417,22 +399,26 @@ class ShowRunner:
         self.room.wake.set()
 
     def interrupt(self, kind: str, text: str, at: int) -> str | None:
-        """The producer cut in at sample `at`. Stops whatever is being written or voiced;
-        the run loop rewinds and answers. Returns an error code, or None."""
+        """The producer said something to the hosts, off air. Nothing stops: the segment on
+        air finishes, and the next one turns toward the note (rewritten if it was already
+        written and the rewrite can land in time, like a call-in; otherwise the one after).
+        A steer's re-plan starts now and is taken as soon as it lands. Returns an error
+        code, or None."""
         if self.plan is None or self.seq == 0:
             return "starting"
         if self.finished_writing or self.end_requested:
             return "ending"
-        if self._interrupt is not None:
+        if self._direction is not None:
             return "busy"
         if self.interrupts_used >= self.settings.max_interrupts:
             return "limit"
         self.interrupts_used += 1
-        self._interrupt = Interrupt(kind=kind, text=text.strip()[:COMMENT_CHARS], at=int(at))
-        for task in (self._speaking, self._pending):
-            if task is not None and not task.done():
-                task.cancel()
+        it = Interrupt(kind=kind, text=text.strip()[:COMMENT_CHARS], at=int(at))
+        self._direction = it
+        if kind == "steer":
+            self._replan_task = asyncio.create_task(self._replan(it))
         self.room.wake.set()
+        log.info("the producer's note (%s) at %.1fs; the hosts turn to it at the next segment", kind, at / self.rate)
         return None
 
     # ---- the loop -------------------------------------------------------------
@@ -460,15 +446,9 @@ class ShowRunner:
                 self._stinger_task = asyncio.create_task(self._voice_stingers())
             rewrites = 0
             while not self._stopped:
-                if self._interrupt is not None:
-                    await self._handle_interrupt()
-                    rewrites = 0
-                    continue
                 if self._pending is None:
                     self._pending = self._start_writing()
                 await asyncio.wait([self._pending])
-                if self._interrupt is not None:
-                    continue
                 if self._pending.cancelled():
                     self._pending = None
                     continue
@@ -477,8 +457,6 @@ class ShowRunner:
                 verdict = await self._wait_for_slot(draft)
                 if verdict == STOPPED:
                     break
-                if verdict == INTERRUPTED:
-                    continue
                 if verdict == STALE and rewrites < self.settings.max_rewrites:
                     rewrites += 1
                     log.info("new input arrived; rewriting segment %d", self.seq + 1)
@@ -495,8 +473,6 @@ class ShowRunner:
                 self._speaking = asyncio.create_task(self._speak(draft))
                 await asyncio.wait([self._speaking])
                 self._speaking = None
-                if self._interrupt is not None:
-                    continue
                 if is_final:
                     break
 
@@ -658,6 +634,8 @@ class ShowRunner:
             beats_left=len(beats_left),
             planned_minutes_left=sum(b.minutes for b in beats_left),
             bridge=self._bridge,
+            direction=(InterruptNote(kind=self._direction.kind, text=self._direction.text)
+                       if self._direction is not None else None),
         )
         return ctx, frozenset(c.id for c in comments + promised), frozenset(offered_context), hearts
 
@@ -679,13 +657,14 @@ class ShowRunner:
         return asyncio.create_task(asyncio.sleep(0, result=draft))
 
     def _start_writing(self) -> asyncio.Task[Draft]:
+        self._take_direction()      # a note from the producer changes the plan before the next segment
         # Snapshot everything now, before anything else changes.
         ctx, offered_comments, offered_context, hearts = self._context()
         context = [x.model_copy() for x in sorted(self.context.values(), key=lambda x: x.id)
                    if x.status != "dropped"]
         return asyncio.create_task(self._write(
             ctx, self.style, self.style_rev, context, offered_comments, offered_context, hearts,
-            bridged=ctx.bridge is not None,
+            bridged=ctx.bridge is not None, direction=self._direction,
         ))
 
     async def _write(
@@ -699,6 +678,7 @@ class ShowRunner:
         hearts: int,
         thinking: str | None = None,
         bridged: bool = False,
+        direction: Interrupt | None = None,
     ) -> Draft:
         assert self.plan is not None
         timeout = self.write_timeout or WRITE_TIMEOUT_SECONDS
@@ -732,6 +712,7 @@ class ShowRunner:
             must_end=ctx.must_end,
             hearts=hearts,
             bridged=bridged,
+            direction=direction,
         )
 
     def _is_stale(self, draft: Draft) -> bool:
@@ -745,14 +726,14 @@ class ShowRunner:
             return True
         if draft.style_rev != self.style_rev:
             return True
+        if self._direction is not None and draft.direction is not self._direction:
+            return True   # the producer said something: the next segment turns toward it
         return self.end_requested and not draft.must_end
 
     async def _wait_for_slot(self, draft: Draft) -> str:
         """Block until the live playhead needs more audio, or the draft goes stale."""
         while not self._stopped:
             self.room.wake.clear()
-            if self._interrupt is not None:
-                return INTERRUPTED
             if self._is_stale(draft) and self._rewrite_lands_in_time(draft):
                 return STALE
             if self.end_urgent:
@@ -827,9 +808,16 @@ class ShowRunner:
         draft.prev_beat_lines = self.beat_lines
         self.transcript.extend(draft.lines)
         self.beat_lines += len(draft.lines)
-        self._voiced = [*self._voiced, draft][-VOICED_KEPT:]
         if draft.bridged:
             self._bridge = None
+        if draft.direction is not None:
+            # the segment that turns toward the producer's note: marked for the stage and the
+            # transcript, and the segment after it is told to carry on that way
+            draft.branch = "detour"
+            draft.interrupt = {"kind": draft.direction.kind, "text": draft.direction.text}
+            self._bridge = InterruptNote(kind=draft.direction.kind, text=draft.direction.text)
+            if self._direction is draft.direction:
+                self._direction = None
         self._unsent_chars = sum(len(ln.text) for ln in draft.lines)
         # Until its audio is in, guess where this segment ends from its words.
         self._voicing_end = draft.start + int(_spoken_words(draft.lines) / self.words_per_sec * self.rate)
@@ -1149,7 +1137,7 @@ class ShowRunner:
                     await asyncio.gather(*(fetch(i) for i in idx))
 
             if self.settings.speech_by_turn:
-                waiting = draft.interrupt is not None or self.room.clock.ahead_s() < 1.0
+                waiting = self.room.clock.ahead_s() < 1.0
                 turns = self._turns(draft.lines, waiting)
             else:
                 turns = [[i] for i in range(len(draft.lines))]
@@ -1242,7 +1230,7 @@ class ShowRunner:
                         raise
                     log.warning("speech for segment %d failed before any audio (%s); trying again", draft.seq, exc)
         except asyncio.CancelledError:
-            cancelled = True  # an interruption: what was voiced stays; the room rewinds it
+            cancelled = True  # the room is closing: what was voiced stays
             raise
         except Exception as exc:
             reason = f"no audio for {SPEECH_STALL_SECONDS:.0f}s" if isinstance(exc, TimeoutError) else str(exc)
@@ -1270,149 +1258,34 @@ class ShowRunner:
                 self._rate_measured = True
             self._refresh_etas()
 
-    # ---- interruptions ---------------------------------------------------------------
+    # ---- the producer's notes, and the close -------------------------------------------
 
-    async def _handle_interrupt(self) -> None:
-        """Stop, rewind to what the listener heard, react, answer, and carry on."""
-        it = self._interrupt
-        assert it is not None and self.plan is not None
-        await self._settle()
-        if self._stopped:
-            return
-        self._truncate(it)
-        self._play_stinger(it)
-        replan = asyncio.create_task(self._replan(it)) if it.kind == "steer" else None
-        draft: Draft | None = None
-        try:
-            draft = await self._start_interjection(it)
-        except asyncio.CancelledError:
-            raise
-        except Exception:
-            log.exception("couldn't answer the interruption; carrying on")
-        new_beats: list[Beat] | None = None
-        if replan is not None:
-            try:
-                new_beats = await replan
-            except asyncio.CancelledError:
-                raise
-            except Exception:
-                log.exception("couldn't re-plan after a steer; moving on instead")
-        if self._stopped:
-            return
-        if draft is not None:
-            draft.branch = "detour"
-            draft.interrupt = {"kind": it.kind, "text": it.text}
-            draft.segment.beat_complete = False
-            self._commit(draft)
-            self._announce(draft)
-        self._apply_interrupt(it, new_beats)
-        self._interrupt = None
-        self._refresh_etas()
-        self._pending = self._start_writing()   # the show carries on while the answer plays
-        if draft is not None:
-            self._speaking = asyncio.create_task(self._speak(draft))
-            await asyncio.wait([self._speaking])
-            self._speaking = None
-
-    async def _settle(self) -> None:
-        """Wait for the cancelled writer and voice to actually stop."""
-        tasks = [t for t in (self._speaking, self._pending) if t is not None]
-        for t in tasks:
-            if not t.done():
-                t.cancel()
-        if tasks:
-            await asyncio.wait(tasks)
-        for t in tasks:
-            if not t.cancelled():
-                t.exception()  # a draft nobody will use; don't warn about it
-        self._speaking = self._pending = None
-
-    def _truncate(self, it: Interrupt) -> None:
-        """Rewind to the moment the listener cut in: segments after it were voiced but
-        never heard, so their lines, call-ins, context and style changes go back to
-        waiting, and the segment they were in stops where they stopped hearing it."""
-        clock = self.room.clock
-        clock.tick()
-        at = max(0, min(int(it.at), clock.audio_end))
-        it.at = at
-        gone = [d for d in self._voiced if d.start >= at]
-        kept = [d for d in self._voiced if d.start < at]
-        if gone:
-            first = min(gone, key=lambda d: d.seq)
-            for d in sorted(gone, key=lambda d: d.seq, reverse=True):
-                self._revert(d)
-            self.beat, self.beat_lines = first.beat, first.prev_beat_lines
-            del self.transcript[first.transcript_len:]
-            self.seq = first.seq - 1
-            self._beat_starts = {b: s for b, s in self._beat_starts.items() if s < at}
-        cut: dict | None = None
-        last = kept[-1] if kept else None
-        if last is not None:
-            length = last.samples if last.samples else max(1, at - last.start)
-            if at < last.start + length:  # they were in the middle of it
-                heard = _lines_heard(last.lines, (at - last.start) / length, last.line_starts, at - last.start)
-                if heard < len(last.lines):
-                    del self.transcript[last.transcript_len + heard:]
-                    last.lines = last.lines[:heard]
-                    last.line_starts = last.line_starts[:heard]
-                spoken = " ".join(ln.text for ln in last.lines)
-                for c in self.comments.values():  # a call-in its unheard lines would have read out
-                    if c.seq == last.seq and c.status in {"on_deck", "declined"} and c.name not in spoken:
-                        c.status, c.seq = "queued", None
-                        self._publish_comment(c)
-                self.beat, self.beat_lines = last.beat, last.prev_beat_lines + len(last.lines)
-                last.advanced = False
-                last.samples = at - last.start
-                cut = {"seq": last.seq, "lines": [ln.model_dump() for ln in last.lines], "samples": last.samples,
-                       "line_starts": list(last.line_starts)}
-            it.cut_line = last.lines[-1].text if last.lines else ""
-        self._voiced = kept
-        self._chapter = last.beat if last is not None else None
-        self._unsent_chars = 0
-        self._voicing_end = 0
-        self.room.truncate(at, keep_seq=self.seq, cut=cut)
-        log.info("interrupted (%s) at %.1fs; %d unheard segments dropped", it.kind, at / self.rate, len(gone))
-
-    def _play_stinger(self, it: Interrupt) -> None:
-        """A pre-voiced reaction ("Ooh, good question.") at once, while the answer is written."""
-        options = self.stingers.get(it.kind)
-        if not options or self.plan is None:
-            return
-        line, pcm = random.choice(options)
+    def _play_close(self) -> bool:
+        """The pre-voiced sign-off (a `close` reaction), when the show has to end without
+        its written close: the writers or the speech failed on the final segment, or the
+        server is stopping the room. A show that already signed off plays nothing."""
+        options = self.stingers.get("close")
+        if self.signed_off or not options or self.plan is None:
+            return False
+        line, pcm = options[0]
         d = Draft(
-            segment=SegmentDraft(lines=[line]), offered_comments=frozenset(), offered_context=frozenset(),
-            style_rev=self.style_acked, must_end=False, hearts=0, branch="detour",
-            interrupt={"kind": it.kind, "text": it.text},
+            segment=SegmentDraft(lines=[line], beat_complete=True), offered_comments=frozenset(),
+            offered_context=frozenset(), style_rev=self.style_acked, must_end=True, hearts=0,
         )
         self.seq += 1
         d.seq, d.beat, d.start, d.lines = self.seq, min(self.beat, len(self.plan.beats) - 1), self.room.clock.audio_end, [line]
-        d.transcript_len, d.prev_beat_lines = len(self.transcript), self.beat_lines
+        d.transcript_len, d.prev_beat_lines, d.final = len(self.transcript), self.beat_lines, True
         self.transcript.append(line)
-        self._voiced = [*self._voiced, d][-VOICED_KEPT:]
+        self.finished_writing = self.signed_off = True
         self._announce(d)
         d.line_starts = [0]
         self.room.publish({"type": "line", "seq": d.seq, "idx": 0, "at": 0})
-        # a beat first: the host was cut off, then reacts. Run together it sounds like a splice.
-        pcm = b"\x00\x00" * int(STINGER_BEAT_SECONDS * self.rate) + pcm
+        pcm = b"\x00\x00" * int(CLOSE_BEAT_SECONDS * self.rate) + pcm
         self.room.push_audio(d.seq, pcm)
         d.samples = len(pcm) // 2
         self.room.publish({"type": "segment_end", "seq": d.seq, "samples": d.samples})
-
-    def _start_interjection(self, it: Interrupt) -> asyncio.Task[Draft]:
-        """A short answer, written with the urgency (and the smaller budget) of a reply."""
-        ctx, _, _, _ = self._context()
-        ctx = ctx.model_copy(update={
-            "comments": [], "context_now": [], "context_chapter": [], "style_change": None, "hearts": 0,
-            "must_end": False, "bridge": None,
-            "interjection": InterruptNote(kind=it.kind, text=it.text, cut_line=it.cut_line),
-            "lines_wanted": INTERJECTION_LINES[it.kind],
-            "words_wanted": round(INTERJECTION_SECONDS[it.kind] * self.words_per_sec),
-        })
-        context = [x.model_copy() for x in sorted(self.context.values(), key=lambda x: x.id) if x.status != "dropped"]
-        return asyncio.create_task(self._write(
-            ctx, self.style, self.style_rev, context, frozenset(), frozenset(), 0,
-            thinking=self.settings.interjection_thinking_level,
-        ))
+        log.info("segment %d: the pre-voiced close", d.seq)
+        return True
 
     async def _replan(self, it: Interrupt) -> list[Beat]:
         assert self.plan is not None
@@ -1422,24 +1295,44 @@ class ShowRunner:
             min(self.beat, len(self.plan.beats) - 1),
         ), PLAN_TIMEOUT_SECONDS)
 
-    def _apply_interrupt(self, it: Interrupt, new_beats: list[Beat] | None) -> None:
-        """What the interruption does to the plan: more time here, skip ahead, or new beats.
-        The episode's total length stays the same: time moves between beats."""
+    def _take_direction(self) -> None:
+        """Before the next segment is written: what the producer's note does to the plan (more
+        time here, or on to the next beat), once; so the segment that turns toward the note is
+        written for the plan as it now is. A steer's new beats are taken whenever its re-plan
+        lands, for this segment or a later one. The episode's total length never changes:
+        time moves between beats."""
+        it = self._direction
         changed = False
-        if it.kind == "deeper":
-            self._extend_current_beat(DEEPER_MINUTES)
-            changed = True
-        elif it.kind == "move_on":
-            changed = self._end_current_beat()
-        elif it.kind == "steer":
-            if new_beats:
-                self._steer_to(new_beats)
+        if it is not None and not it.applied:
+            it.applied = True
+            if it.kind == "deeper":
+                self._extend_current_beat(DEEPER_MINUTES)
                 changed = True
-            else:
+            elif it.kind == "move_on":
                 changed = self._end_current_beat()
-        self._bridge = InterruptNote(kind=it.kind, text=it.text)
+        if self._take_replan():
+            changed = True
         if changed:
             self._publish_plan()
+
+    def _take_replan(self) -> bool:
+        """A steer's re-plan, once it has landed: the rest of the episode follows the new beats.
+        If it failed, the show moves on to the next planned beat instead."""
+        task = self._replan_task
+        if task is None or not task.done():
+            return False
+        self._replan_task = None
+        if task.cancelled():
+            return False
+        try:
+            beats = task.result()
+        except Exception:
+            log.exception("couldn't re-plan after a steer; moving on instead")
+            return self._end_current_beat()
+        if not beats:
+            return self._end_current_beat()
+        self._steer_to(beats)
+        return True
 
     def _extend_current_beat(self, minutes: float) -> None:
         assert self.plan is not None
@@ -1470,30 +1363,39 @@ class ShowRunner:
         return True
 
     def _steer_to(self, new_beats: list[Beat]) -> None:
-        """The rest of the episode follows the new direction, in the time that's left."""
+        """The rest of the episode follows the new direction, in the time that's left. A
+        beat the show has moved on to but not started is replaced as well, so no empty
+        chapter is left standing between the old plan and the new."""
         assert self.plan is not None
         beats = self.plan.beats
         i = min(self.beat, len(beats) - 1)
-        beats[i].minutes = max(0.1, beats[i].minutes - max(0.0, self._beat_minutes_left()))
+        if i in self._beat_starts or self.beat_lines:
+            # the beat on air stays, trimmed to the time it has used
+            beats[i].minutes = max(0.1, beats[i].minutes - max(0.0, self._beat_minutes_left()))
+            keep = i + 1
+        else:
+            keep = i
         left = max(1.0, self.req.minutes - self._elapsed_minutes())
         total = sum(max(0.1, b.minutes) for b in new_beats)
         for b in new_beats:
             b.minutes = max(0.1, b.minutes) * left / total
-        self.plan.beats = beats[: i + 1] + new_beats
-        self.beat, self.beat_lines = i + 1, 0
+        self.plan.beats = beats[:keep] + new_beats
+        self.beat, self.beat_lines = keep, 0
 
     def _publish_plan(self) -> None:
         assert self.plan is not None
         self.room.publish({"type": "plan", **self.plan.model_dump(exclude={"cold_open", "reactions", "opener"})})
 
     async def _voice_stingers(self) -> None:
-        """Voice the plan's reactions once the cold open is on its way, so one can play
-        the instant the producer interrupts. A few seconds of TTS per show."""
+        """Voice the plan's `close` once the cold open is on its way, so a goodbye can play
+        the instant the show has to stop (_play_close). One short TTS call per show."""
         await asyncio.sleep(self.settings.stinger_delay_seconds)
         assert self.plan is not None
         for r in self.plan.reactions:
             if self._stopped:
                 return
+            if r.kind != "close":
+                continue
             line = Line(speaker=r.speaker, text=r.text)
             try:
                 pcm = await asyncio.wait_for(_collect(self.gemini.stream_speech([line], self.plan.hosts)),

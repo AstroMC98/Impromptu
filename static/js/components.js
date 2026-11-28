@@ -147,12 +147,12 @@ export function captions(store, ctl, pos, { big = 30 } = {}) {
     ${status ? html`<p class="cap-status small">${status}</p>` : ""}`;
 }
 
-// ---- detours: when the producer interrupts --------------------------------------------------
+// ---- detours: where the hosts turned toward the producer's note ------------------------------
 const DETOUR_MINE = { ask: "Answering you", deeper: "Going deeper for you", steer: "Taking your steer", move_on: "Moving on, as you asked" };
 const DETOUR_THEIRS = { ask: "Answering the producer", deeper: "Going deeper", steer: "The producer steered", move_on: "Moving on" };
 const sameDetour = (a, b) => !!a && !!b && JSON.stringify(a) === JSON.stringify(b);
 
-/** Whether seg is the first segment of a detour (the one the stinger opens). */
+/** Whether seg is the first segment of a detour (the one that turns toward the note). */
 function detourStarts(store, seg) {
   if (!seg?.interrupt) return false;
   const before = store.segments[store.segments.indexOf(seg) - 1];
@@ -161,7 +161,7 @@ function detourStarts(store, seg) {
 
 const cued = new WeakMap();
 
-/** The stinger that opens a detour: the stage's gel flashes amber for 600 ms (never white),
+/** As the hosts turn toward the producer's note, the stage's gel flashes amber for 600 ms (never white),
  *  once per detour, and not for someone tuning in halfway through one. */
 export function detourCue(store, pos, el) {
   const seg = store.segmentAt(pos);

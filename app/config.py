@@ -24,9 +24,8 @@ class Settings(BaseSettings):
     script_cache_ttl_seconds: int = 1800   # a cache outlived by its show is remade on the next segment
     # Answers to an interruption. gemini-3.8-flash rejects "minimal" (HTTP 400), so "low"
     # is the fastest it allows; a model that accepts "minimal" could answer sooner.
-    interjection_thinking_level: str = "low"
     max_interrupts: int = 30            # per show
-    stinger_delay_seconds: float = 6.0  # voice the interruption reactions once the cold open is going
+    stinger_delay_seconds: float = 6.0  # voice the pre-voiced close once the cold open is going
     # Voices the dialogue. gemini-3.8-flash-lite-tts is faster and cheaper.
     tts_model: str = "gemini-3.8-flash-tts"
 

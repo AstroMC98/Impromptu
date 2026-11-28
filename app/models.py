@@ -366,8 +366,8 @@ class ShowPlan(BaseModel):
     # own voice. Kept apart from the cold open so an edited outline, which drops the cold
     # open, still opens with it.
     opener: "Line | None" = None
-    # Short reactions the hosts say the instant they're interrupted, voiced ahead of
-    # time so one plays while the real answer is being written.
+    # Pre-voiced lines (REACTION_KINDS): the `close`, one sentence a host says if the show
+    # has to stop before its written sign-off, voiced ahead of time so it can play at once.
     reactions: list["Reaction"] = []
 
 
@@ -375,17 +375,20 @@ InterruptKind = Literal["ask", "deeper", "steer", "move_on"]
 INTERRUPT_KINDS = ("ask", "deeper", "steer", "move_on")
 
 
+REACTION_KINDS = ("close",)
+
+
 class Reaction(BaseModel):
     speaker: str
-    kind: str          # an InterruptKind
+    kind: str          # an InterruptKind, or "close"
     text: str
 
 
 class InterruptNote(BaseModel):
-    """What the writer is told about an interruption (or, afterwards, how to bridge back)."""
+    """The producer's note to the hosts (ask | deeper | steer | move_on), as the writer is
+    told it: to turn toward in this segment, or, a segment later, to carry on from."""
     kind: str
     text: str = ""
-    cut_line: str = ""   # the line the listener was hearing when they cut in
 
 
 # ---- What the writer returns for each chunk of dialogue ---------------------
@@ -544,8 +547,8 @@ class SegmentContext(BaseModel):
     hearts: int = 0
     beats_left: int = 0                 # beats after the current one
     planned_minutes_left: float = 0.0   # what the plan gives those beats
-    interjection: InterruptNote | None = None   # answer this interruption now
-    bridge: InterruptNote | None = None         # an interruption was just answered: pick the thread back up
+    direction: InterruptNote | None = None      # the producer's note: finish the thought, then turn toward it
+    bridge: InterruptNote | None = None         # the last segment turned toward a note: carry on that way
 
 
 # ---- Co-hosting: you talk live with an AI co-host (see cohost.py) ------------

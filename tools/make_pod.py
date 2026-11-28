@@ -55,7 +55,8 @@ def _args() -> argparse.Namespace:
                    help="play it in real time to a pretend listener (the producer), the way a live pod runs, "
                         "instead of as fast as the models allow; reports any time the show ran dry")
     p.add_argument("--interrupt", action="append", default=[], metavar="SECONDS:KIND[:TEXT]",
-                   help="with --live: the producer cuts in that many seconds into the show. KIND is ask, deeper, "
+                   help="with --live: a note from the producer that many seconds into the show (the hosts turn "
+                        "toward it at the next segment). KIND is ask, deeper, "
                         "steer or move_on; ask and steer need TEXT. Repeatable.")
     return p.parse_args()
 
@@ -69,7 +70,8 @@ class _NoSocket:
 
 
 async def _listen(room, owner: dict, interrupts: list[str]) -> dict:
-    """Sit in the room as the producer, playing, until the show ends. Cut in when told to.
+    """Sit in the room as the producer, playing, until the show ends. Send the producer's
+    notes when told to.
     Returns how long the show ran dry (the listener caught up with the voiced audio)."""
     from app.room import Conn
 
@@ -100,7 +102,7 @@ async def _listen(room, owner: dict, interrupts: list[str]) -> dict:
             at, kind, text = todo.pop(0)
             room.handle(conn, {"type": "interrupt", "kind": kind, "text": text, "at": int(room.clock.live)})
             done.append(f"{kind} at {live:.0f}s")
-            print(f"  -> the producer cut in ({kind}) at {live:.0f}s: {text}", flush=True)
+            print(f"  -> the producer's note ({kind}) at {live:.0f}s: {text}", flush=True)
     room.leave(conn)
     return {"dry": dry, "worst": worst, "interrupts": done, "missed": [f"{k} at {a:.0f}s" for a, k, _ in todo]}
 
@@ -238,7 +240,7 @@ async def main() -> int:
           f"{done.get('duration_s', 0):.0f}s of audio, made in {time.monotonic() - started:.0f}s")
     if heard:
         print(f"  live: ran dry for {heard['dry']:.1f}s in all (longest stretch {heard['worst']:.1f}s) | "
-              f"cut in: {', '.join(heard['interrupts']) or 'never'}"
+              f"producer's notes: {', '.join(heard['interrupts']) or 'none'}"
               + (f" | never reached: {', '.join(heard['missed'])}" if heard["missed"] else ""))
     print(f"  listen: /show/{show_id} in the local app, signed in as {args.owner}")
     if args.script:

@@ -59,12 +59,12 @@ export function mountMobile(root, ctl) {
     ${brief ? html`
       <div class="lm-bar brief">
         <span class="lm-expiry">${icon("lock", 15, 2.2)}<span>Just for you, deleted in <span data-r="expiry"></span></span></span>
-        ${s.producer ? html`<button class="btn white lm-ask" type="button" data-action="interrupt">${icon("mic", 18, 2.2)}Interrupt</button>` : ""}
+        ${s.producer ? html`<button class="btn white lm-ask" type="button" data-action="interrupt">${icon("mic", 18, 2.2)}Talk to hosts</button>` : ""}
       </div>` : html`
       <div class="lm-bar">
         ${callinForm(ctl, { id: "lm-callin" })}
         <button class="round-btn ghost lm-heart" type="button" data-action="react" data-heart aria-label="React">${icon("heart")}<span class="lm-count" data-r="hearts"></span></button>
-        ${s.producer ? html`<button class="round-btn white lm-interrupt" type="button" data-action="interrupt" aria-label="Interrupt the show">${icon("mic")}</button>` : ""}
+        ${s.producer ? html`<button class="round-btn white lm-interrupt" type="button" data-action="interrupt" aria-label="Talk to the hosts">${icon("mic")}</button>` : ""}
       </div>`}
     <div class="tune-in" data-r="tunein" hidden></div>
     <div class="np-overlay stage" data-np hidden></div>`);

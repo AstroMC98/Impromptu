@@ -14,10 +14,7 @@ import { ShowStore } from "./store.js";
 
 const KEEP_BEHIND_SECONDS = 300;
 const BEHIND_LIVE_SECONDS = 3;
-
-// Errors that mean an interruption didn't happen, so playback picks up again.
-const INTERRUPT_REFUSALS = new Set(["forbidden", "ended", "bad_request", "empty", "rate_limited",
-  "starting", "ending", "busy", "limit"]);
+const DUCK_LEVEL = 0.3;        // how loud the show plays under the producer while they talk to the hosts
 
 export class ShowController {
   constructor({ id, data, onTerminal }) {
@@ -93,25 +90,9 @@ export class ShowController {
       }
       return;
     }
-    if (e.type === "truncate") {
-      // Audio after e.at was voiced but never heard: drop it and play on from there.
-      this.timeline.truncate(e.at);
-      this.store.apply(e);
-      if (this.player.started && this.player.scheduledTo > e.at) this.player.seek(Math.min(this.player.position(), e.at));
-      if (this._resumeAfterInterrupt) {
-        this._resumeAfterInterrupt = false;
-        if (this.player.started) this.player.resume();
-        else this.tuneIn();
-      }
-      return;
-    }
     if (e.type === "error") {
       if (e.fatal) toast(e.message, 8000);
       else if (e.message) toast(e.message);
-      if (this._resumeAfterInterrupt && INTERRUPT_REFUSALS.has(e.code)) {
-        this._resumeAfterInterrupt = false;
-        if (this.player.started) this.player.resume();
-      }
     }
     this.store.apply(e);
   }
@@ -263,28 +244,29 @@ export class ShowController {
     }
   }
 
-  // ---- interrupting (the producer) -----------------------------------------------
+  // ---- the producer talking to the hosts -------------------------------------------
 
   get canInterrupt() {
     return this.live && !this.store.ended && Boolean(this.store.canInterrupt);
   }
 
-  /** Pause the moment the producer starts interrupting. Returns whether it was playing. */
-  holdForInterrupt() {
-    const playing = this.player.started && !this.player.paused;
-    if (playing) this.player.pause();
-    return playing;
+  /** The producer is about to talk to the hosts: the show plays on under them, quietly,
+   *  like a booth monitor. Returns the volume to hand back to unduck(). */
+  duck() {
+    const was = this.player.volume;
+    if (this.player.started && !this.player.paused) this.player.setVolume(was * DUCK_LEVEL, 0.25);
+    return was;
   }
 
-  resumeAfterHold(wasPlaying) {
-    if (wasPlaying && this.player.started && this.player.paused) this.player.resume();
+  unduck(was) {
+    if (this.player.volume !== was) this.player.setVolume(was, 0.6);
   }
 
-  /** Cut in where we are: the server rewinds to here, reacts, and answers. */
-  interrupt(kind, text, wasPlaying) {
+  /** A note to the hosts, off air. Nothing stops: they finish the segment they're on and
+   *  turn toward it in the next one. `at` is where we are, for the record. */
+  interrupt(kind, text) {
     if (!this.canInterrupt) return false;
     const at = Math.floor(this.player.started ? this.player.position() : this.liveEdge());
-    this._resumeAfterInterrupt = wasPlaying || !this.player.started;
     this.socket.send({ type: "interrupt", kind, text, at });
     return true;
   }

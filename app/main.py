@@ -90,17 +90,18 @@ WebSocket protocol
                                                   (text may be empty: the hosts' last line)
     {"type": "react", "n": 1-10}
     {"type": "restyle", "vibe"? | "style"?}       producer
-    {"type": "end", "mode": "wrap" | "now"}       producer
-    {"type": "interrupt", "at", "kind", "text"?}  producer: cut in at sample `at`;
-                                                  kind ask | deeper | steer | move_on
+    {"type": "end", "mode": "wrap" | "now"}       producer: wrap = the full sign-off soon;
+                                                  now = the segment on air finishes, then a two-line goodbye
+    {"type": "interrupt", "at", "kind", "text"?}  producer: a note to the hosts, off air. Nothing
+                                                  is cut: the segment on air finishes and the next
+                                                  one turns toward it. kind ask | deeper | steer |
+                                                  move_on; `at` is the producer's playhead
     {"type": "remove_comment", "id"}              producer
   server -> browser
     JSON: snapshot | status | plan | segment | line | segment_end | chapter | comment |
-          context | restyle | react | tick | truncate | ended | saved | error
+          context | restyle | react | tick | ended | saved | error
           line {seq, idx, at}: line idx of segment seq starts `at` samples into it
           (each line is voiced on its own, so captions follow the audio exactly)
-          truncate {at, keep_seq, cut}: audio after `at` was never heard; drop it
-          (segments after keep_seq go; `cut` is the segment the listener was in)
     binary: <seq:u32 LE><start_sample:u32 LE> + raw 24 kHz mono s16le PCM
             (seq 0: the intro theme, before the first segment)
 

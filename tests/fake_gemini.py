@@ -367,8 +367,8 @@ async def interactions(req: Request):
                        **({"research": "garden of eden location theories"} if research and t == "The fallout" else {})}
                       for t, m in beats],
             "cold_open": [{"speaker": h["name"], "text": f"COLD OPEN from {h['name']}."} for h in hosts * 2][:3],
-            "reactions": [{"speaker": hosts[i % n]["name"], "kind": k, "text": f"REACTION {k}!"}
-                          for i, k in enumerate(("ask", "deeper", "steer", "move_on"))],
+            "reactions": [{"speaker": hosts[0]["name"], "kind": "close",
+                           "text": "REACTION close: that's all we have time for, thanks for listening!"}],
         }))
 
     writer_systems.append(body.get("system_instruction", ""))
@@ -384,18 +384,13 @@ async def interactions(req: Request):
     final = "FINAL SEGMENT" in prompt
     n = next(_writer_calls)
 
-    if "THE PRODUCER JUST INTERRUPTED THE SHOW" in prompt:
+    lines, addressed, declined, deferred, lookups = [], [], [], [], []
+    if "A NOTE FROM THE PRODUCER" in prompt:     # the hosts turn toward it, then the segment goes on
         kind = next(k for k, marker in (("ask", "They asked:"), ("deeper", "more depth"),
                                          ("steer", "a different way"), ("move_on", "move on")) if marker in prompt)
         asked = re.search(r'They asked: "([^"]*)"', prompt)
-        cut = re.search(r'the last thing said was: "([^"]*)"', prompt)
-        return _reply(json.dumps({
-            "lines": [{"speaker": names[0], "text": f"INTERJECTION {kind}: {asked.group(1) if asked else ''}", "style": ""},
-                      {"speaker": names[-1], "text": f"CUT AFTER: {cut.group(1) if cut else ''}", "style": ""}],
-            "addressed_comment_ids": [], "declined_comment_ids": [], "used_context_ids": [], "beat_complete": False,
-        }))
-
-    lines, addressed, declined, deferred, lookups = [], [], [], [], []
+        lines.append({"speaker": names[0], "style": "",
+                      "text": f"TURNING TO THE PRODUCER'S NOTE ({kind}): {asked.group(1) if asked else ''}"})
     if "STYLE CHANGED" in prompt:
         lines.append({"speaker": names[0], "text": "Okay, STYLE SWITCH ACKNOWLEDGED, new vibe!", "style": ""})
     for cid, who, _text in owed:

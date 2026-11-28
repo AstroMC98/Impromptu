@@ -79,7 +79,7 @@ export function mountStudio(root, ctl) {
             <span class="col"><strong data-r="hostnames"></strong><span class="muted small" data-r="stylemeta"></span></span>
           </div>
           <div class="row gap wrap meta-pills">
-            ${s.producer && ctl.live ? html`<button class="btn white" type="button" data-action="interrupt">${icon("mic", 18)}Hold to interrupt</button>` : ""}
+            ${s.producer && ctl.live ? html`<button class="btn white" type="button" data-action="interrupt">${icon("mic", 18)}Hold to talk to the hosts</button>` : ""}
             ${ctl.live ? html`<button class="btn ${s.producer ? "chip-btn" : "white"}" type="button" data-action="add-context">${icon("addFile", 18)}Add context</button>` : ""}
             <button class="btn chip-btn" type="button" data-action="more" aria-haspopup="dialog">${icon("more", 18)}More</button>
           </div>

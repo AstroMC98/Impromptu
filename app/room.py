@@ -10,10 +10,10 @@ The start sample places each chunk on the show timeline, so a client that
 reconnects or joins late knows exactly where every chunk belongs, and a chunk it
 already has is simply ignored.
 
-The producer can interrupt: audio voiced after the moment they cut in, but never
-heard, is dropped from the timeline (a `truncate` event tells every client) and
-the show answers from there. The MP3 is encoded from behind the live playhead, so
-it only ever holds audio somebody could have heard.
+The producer can talk to the hosts mid-show (an `interrupt` message). Nothing is
+cut: the runner takes the note at the next segment boundary, like a call-in. The
+MP3 is encoded from behind the live playhead, so it only ever holds audio somebody
+could have heard.
 
 Every connection gets its own bounded outbound queue and writer task, so one
 slow phone never holds up the show or anyone else. A connection that falls more
@@ -34,7 +34,7 @@ from typing import Callable
 from fastapi import WebSocket
 
 from . import memory
-from .audio import Mp3Writer, PcmWindow, phrase_end
+from .audio import Mp3Writer, PcmWindow
 from .catalog import PRESETS_BY_ID, accent_for, style_label
 from .clock import LiveClock, RenderClock
 from .config import Settings
@@ -52,16 +52,13 @@ from .store import Persister, Store
 log = logging.getLogger("podcasts.room")
 
 TICK_SECONDS = 0.5
-CUT_REACH_SECONDS = 2.5   # an interruption may give up this much heard audio to end on a finished phrase
-                          # (less than MP3_LAG_SECONDS: only audio the recording hasn't taken can go)
-CUT_FADE_SECONDS = 0.12   # otherwise the cut-off voice fades over this long in the recording
 CLOCK_BROADCAST_SECONDS = 2.0
-MP3_LAG_SECONDS = 3.0   # the recording trails the live playhead, so an interruption can still cut
+MP3_LAG_SECONDS = 3.0   # the recording trails the live playhead: it only ever holds what was heard
 INTERRUPT_ERRORS = {
     "starting": "The hosts are still getting ready.",
     "ending": "The show is wrapping up.",
     "busy": "The hosts are still on your last one.",
-    "limit": "That's all the interruptions this show can take.",
+    "limit": "That's all the notes the hosts can take this show.",
 }
 _conn_ids = itertools.count(1)
 _background: set[asyncio.Task] = set()  # fire-and-forget tasks, kept alive until done
@@ -517,58 +514,12 @@ class ShowRoom:
             return conn.error("rate_limited", "One at a time: give the hosts a few seconds.")
         self.clock.tick()
         try:
-            at = int(msg.get("at"))
+            at = int(msg.get("at"))     # where the producer was when they spoke, for the record
         except (TypeError, ValueError):
             at = int(self.clock.live)
-        if any(c.playing for c in self.conns.values() if c is not conn):
-            at = int(self.clock.live)  # others share this timeline: cut at the live edge, not behind it
-        at = min(max(at, self._mp3_upto), self.clock.audio_end)  # what's recorded was heard
-        at = self._clean_cut(at)
         err = self.runner.interrupt(kind, text, at)
         if err:
             conn.error(err, INTERRUPT_ERRORS[err])
-
-    def _clean_cut(self, at: int) -> int:
-        """Where to cut the hosts off for an interruption at `at`: the end of the last phrase
-        they finished in the moment before it, so the recording doesn't stop in the middle
-        of a word. Only audio the recording hasn't taken yet can be given up, and never more
-        than CUT_REACH_SECONDS; with no phrase end in reach the cut stays where it is (and
-        truncate() fades it)."""
-        low = max(self._mp3_upto, at - int(CUT_REACH_SECONDS * self.rate), self.pcm.start or 0)
-        if at - low < self.rate // 5:
-            return at
-        try:
-            keep = phrase_end(self.pcm.read(low, at), self.rate)
-        except Exception:
-            log.exception("show %s: couldn't look for a clean place to cut", self.id)
-            return at
-        return at if keep is None else low + keep
-
-    def truncate(self, at: int, keep_seq: int, cut: dict | None) -> None:
-        """RoomPort: the producer interrupted at `at`. Audio voiced after it was never
-        heard: drop it from the timeline, the segments and every client."""
-        self.clock.tick()
-        self.clock.audio_end = at
-        self.clock.live = min(self.clock.live, float(at))
-        self.pcm.truncate(at)
-        # In the recording (and for anyone who joins late) the voice lets go rather than
-        # stopping dead. Live listeners have already heard this, cut by their own player.
-        self.pcm.fade_out(max(self._mp3_upto, at - int(CUT_FADE_SECONDS * self.rate)), at)
-        for seq in [s for s in self.segments if s > keep_seq]:
-            del self.segments[seq]
-            self.persist.delete_segment(seq)
-        if cut and cut["seq"] in self.segments:
-            seg = self.segments[cut["seq"]]
-            seg.update(lines=cut["lines"], samples=cut["samples"])
-            if "line_starts" in cut:
-                seg["line_starts"] = cut["line_starts"]
-            self.persist.segment(seg)
-        self.chapters = {i: s for i, s in self.chapters.items() if s < at}
-        self.doc["beats"] = self._beats_with_times()
-        self.doc["samples"] = at
-        self.persist.show(beats=self.doc["beats"], samples=at, duration_s=round(at / self.rate, 2))
-        self._broadcast(json.dumps({"type": "truncate", "at": at, "keep_seq": keep_seq, "cut": cut}))
-        self.wake.set()
 
     def _encode_heard(self, upto: int) -> None:
         """Feed the recording up to `upto`: audio that has been (or, at the end, will be) heard."""

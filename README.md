@@ -115,18 +115,18 @@ accounts at once in different browsers. Grant yourself credits on the **Admin** 
   (the server logs how many input tokens came from the cache).
 - **Restyle** (creator): switch the vibe mid-show; the hosts switch within a couple of
   lines and the whole screen re-tints.
-- **Interrupt** (creator): hold to talk or type, and the show stops where you are. A
-  host reacts at once (pre-voiced), answers your question, then picks the thread back
-  up. **Go deeper** gives the current chapter more time, **Move on** skips ahead, and
-  **Steer** ("argue the other side") re-plans the rest of the episode. Audio that was
-  voiced but never heard is dropped, so the recording is exactly what was heard.
+- **Talk to the hosts** (creator): hold to talk or type, and the hosts take it like a
+  note from the booth: nothing stops, they finish the thought they're on and turn toward
+  it in the next segment (rewritten on the fly, like a call-in). **Go deeper** gives the
+  current chapter more time, **Move on** skips ahead, and **Steer** ("argue the other
+  side") re-plans the rest of the episode. The recording is always exactly what was heard.
 - **Briefings**: a private pod made just for you from your **watchlist**: sites to
   monitor (new posts, via their RSS/Atom feed or new headline links), links to watch
   (what was added or removed on a pricing page, a status page, an agenda), and
   **searches** to follow in the news (Gemini with Google Search). Pick a premade
   **briefing template** (Morning roundup, Five-minute focus, Weekend deep-dive, Industry
   watch) or make your own: hosts, style, your topics, and what's in it. Make one on
-  demand (it goes live, so you can interrupt it), or set a time and days and one is
+  demand (it goes live, so you can talk to the hosts), or set a time and days and one is
   waiting for you, made ahead with nobody listening. 1 credit per 5 minutes, unused
   5-minute blocks refunded. Briefings are never shared or listed with your pods, and
   are deleted after 48 hours.
@@ -501,9 +501,8 @@ own access control.
 | `LINES_PER_SEGMENT` | `5` | the most lines in one segment |
 | `LOW_WATER_SECONDS` | `8` | lower = faster replies, more risk of silent gaps |
 | `MAX_REWRITES` | `2` | caps redo loops when input pours in |
-| `INTERJECTION_THINKING_LEVEL` | `low` | answers to an interruption (`gemini-3.8-flash` rejects `minimal`) |
-| `MAX_INTERRUPTS` | `30` | interruptions per show (also one per 10 s) |
-| `STINGER_DELAY_SECONDS` | `6` | when the hosts' interruption reactions are voiced, after the cold open starts |
+| `MAX_INTERRUPTS` | `30` | notes to the hosts per show (also one per 10 s) |
+| `STINGER_DELAY_SECONDS` | `6` | when the hosts' goodbye-if-we-must-stop line is voiced, after the cold open starts |
 | `MAX_LIVE_SHOWS` | `3` | live pods and co-host calls at once |
 | `MAX_LISTENERS` | `50` | listeners per pod |
 | `IDLE_END_SECONDS` | `300` | nobody connected this long: the hosts sign off and it's saved |

@@ -547,16 +547,24 @@ export async function openOrganizeSheet(ctl) {
   });
 }
 
-// ---- Interrupt (the producer) ---------------------------------------------------------
+// ---- Talking to the hosts (the producer) -------------------------------------------------
+
+// What the producer sees once their note is on its way: the hosts take it like a word
+// from the booth, at the next segment, never mid-sentence.
+const NOTE_SENT = {
+  ask: "The hosts have your question. They'll finish their thought, then work it in.",
+  deeper: "Noted. The hosts stay on this and dig in.",
+  steer: "Noted. The hosts finish their thought, then head that way.",
+  move_on: "Noted. The hosts land this point and move on.",
+};
 
 export function openInterruptSheet(ctl) {
   if (!ctl.canInterrupt) return;
-  const wasPlaying = ctl.holdForInterrupt();
-  let sent = false;
+  const was = ctl.duck();          // the show plays on, quietly, while you talk
   const div = document.createElement("div");
   div.className = "interrupt";
   setHtml(div, html`
-    <p class="muted small">The show's paused. Ask the hosts anything, or tell them where to take it: they answer right away, then carry on.</p>
+    <p class="muted small">The show keeps rolling. Say something to the hosts, like a producer in the booth: they finish the thought they're on, then turn to it.</p>
     ${Recorder.supported ? html`
       <div class="talk-clock">${ring({ cls: "talk-ring", r: 46, dot: 1.9 })}
         <button type="button" class="talk-btn" data-talk aria-label="Hold to ask by voice">
@@ -572,20 +580,15 @@ export function openInterruptSheet(ctl) {
       <button type="button" class="btn chip-btn" data-kind="steer">${icon("restyle", 16)}Steer: take it where I typed</button>
     </div>
     <p class="error" role="alert" data-error></p>`);
-  const sheet = openSheet({
-    title: "Interrupt the show", body: div,
-    onClose: () => { if (!sent) ctl.resumeAfterHold(wasPlaying); },
-  });
+  const sheet = openSheet({ title: "A word in the hosts' ear", body: div, onClose: () => ctl.unduck(was) });
   const input = div.querySelector("#int-text");
   const error = (msg) => { div.querySelector("[data-error]").textContent = msg || ""; };
   const send = (kind, text = "") => {
-    if (ctl.interrupt(kind, text, wasPlaying)) {
-      sent = true;
-      // What the hosts were about to say won't be said: those words dissolve.
-      document.querySelectorAll(".cap.now p.kinetic").forEach((p) => p.classList.add("dissolve"));
+    if (ctl.interrupt(kind, text)) {
       sheet.close();
+      toast(NOTE_SENT[kind] || NOTE_SENT.ask);
     } else {
-      error("The show can't be interrupted right now.");
+      error("The hosts can't take a note right now.");
     }
   };
   div.querySelector("[data-ask]").addEventListener("submit", (e) => {

@@ -55,10 +55,7 @@
   /* a detour: what the producer asked sits where the previous line was */
   .cap.prev.asked .cap-who { color: var(--amber); }
   .cap.prev.asked p { color: var(--fg); font-style: italic; }
-  /* interrupted: the words the hosts won't get to say dissolve */
-  .cap.now p.dissolve .w:not(.said) { opacity: 0 !important; filter: blur(6px); transform: translateY(-6px); transition: opacity .6s ease, filter .6s ease, transform .6s ease; }
-  .cap.now p.dissolve .w { display: inline-block; }
-  /* the stinger's flash: the gel swings to amber fast, then eases back (.stage's own transition) */
+  /* the detour cue's flash: the gel swings to amber fast, then eases back (.stage's own transition) */
   .stage.gel-flash { transition: --gel .12s ease-out; }
   @keyframes cap-in { from { opacity: 0; transform: translateY(14px); } }
   .cap-status { font-size: 15px; color: var(--fg-2); font-style: italic; }
@@ -385,8 +382,7 @@
 
   /* reduced motion: arrivals fade in place; nothing travels, breathes or bounces */
   @media (prefers-reduced-motion: reduce) {
-    .cap.now, .gr-rundown li.drop, .callin-line.arrive, .np-overlay, .np-cover, .behind-pill, .cb-detour { animation: fade-in .2s ease both; }
-    .cap.now p.dissolve .w:not(.said) { filter: none; transform: none; }
+    .cap.now, .gr-rundown li.drop, .callin-line.arrive, .np-overlay, .np-cover, .behind-pill, .cb-detour.fresh { animation: fade-in .2s ease both; }
     .gr-title.arrive, .gr-theme i, .tune-play, .gr-show { animation: none; }
     .ic-title.arrive { animation: fade-in .3s ease both; }
     .cap.now p.kinetic .w { transition: none; }

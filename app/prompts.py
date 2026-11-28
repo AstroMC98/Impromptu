@@ -66,15 +66,9 @@ in a phrase, and say what the episode will cover.{intro_line} Keep it brisk; the
 writers carry on straight after it. Write for the ear: natural speech with \
 contractions, no stage directions, markdown or emojis, each line under about 40 \
 words. A vocal sound or two is fine: {tags}
-- `reactions` are what the hosts blurt out the instant the producer interrupts the show,
-said before the real reply: 2 to 6 words each, in the STYLE and in character, never
-a full answer. Give one or two per kind: `ask` (a question came in, e.g. "Ooh, good
-question."), `deeper` (they want more on this), `steer` (they want a change of
-direction) and `move_on` (they want to skip ahead). Spread them across the hosts. They
-are voiced ahead of time and can land anywhere, straight after a host is cut off
-mid-thought, so each one has to make sense with no context: it acknowledges the producer
-("Oh, hang on.", "Sure, let's dig in.", "Okay, changing course.") and says nothing about
-the topic.
+- `reactions`: one entry, of kind `close`: a single sentence (under 25 words) a host says
+if the show has to stop suddenly, thanking the listeners and saying goodbye the way the
+STYLE closes, naming nothing about the topic. It is voiced ahead of time.
 {opener}- Write everything in {language}.{variety}{research}
 {direction}{conversation}{playbook}{stance}
 STYLE:
@@ -671,6 +665,8 @@ def _writer_input(ctx: SegmentContext, plan: ShowPlan) -> str:
             "STYLE CHANGED. The producer just switched the show to the STYLE in your "
             "instructions. Make the switch within the first two lines."
         )
+    if ctx.direction:
+        parts.append(direction_text(ctx.direction))
 
     left = ctx.target_minutes - ctx.elapsed_minutes
     # What the plan leaves for this beat once the later beats get their share. The
@@ -759,11 +755,6 @@ def _writer_input(ctx: SegmentContext, plan: ShowPlan) -> str:
 
     if ctx.bridge:
         parts.append(bridge_text(ctx.bridge))
-    if ctx.interjection:
-        parts.append(interjection_text(ctx.interjection))
-        parts.append(f"Write at most {ctx.lines_wanted} lines, about {ctx.words_wanted} words in all, then stop: "
-                     "the show carries on after this. Leave beat_complete false.")
-        return "\n\n".join(parts)
 
     if ctx.words_wanted:
         if len(plan.hosts) > 1:      # turns of a few words are lines too: the words are the budget
@@ -775,49 +766,58 @@ def _writer_input(ctx: SegmentContext, plan: ShowPlan) -> str:
             parts.append(f"Write the next {ctx.lines_wanted} lines, about {ctx.words_wanted} words in all.")
     else:
         parts.append(f"Write the next {ctx.lines_wanted} lines.")
-    if ctx.must_end:
+    if ctx.must_end and ctx.fast_close:
+        parts.append("Use all of those lines; the last one is the close.")
+    elif ctx.must_end:
         # Said last, where it is followed: three real pods landed the point and stopped, with
         # the takeaway in one of them and the question and goodbyes in none.
-        parts.append("Use all of those lines. Two of them, before the closing line: the one thing to remember "
-                     "(one sentence) and the question for next time. Then the close.")
+        parts.append("Use all of those lines. Three of them, before the closing line: the look back over the "
+                     "episode (one sentence), the one thing to remember (one sentence) and the question for "
+                     "next time. Then the close.")
     return "\n\n".join(parts)
 
 
-# ---- interruptions -------------------------------------------------------------
+# ---- the producer's notes ------------------------------------------------------
 
-def interjection_text(n: InterruptNote) -> str:
-    """The writer's brief for answering an interruption right now. The producer is the
-    pod's creator: their direction is followed, but the style, language and format stay."""
-    cut = f' You were cut off; the last thing said was: "{n.cut_line}".' if n.cut_line else ""
-    head = "THE PRODUCER JUST INTERRUPTED THE SHOW." + cut + " "
+def direction_text(n: InterruptNote) -> str:
+    """The writer's brief for the segment that turns toward what the producer just said.
+    The producer is the pod's creator and spoke off air, the way a booth speaks into a
+    host's ear: the hosts follow it without stopping dead or reading it out, and the
+    style, language and format stay."""
     if n.kind == "ask":
-        body = (f'They asked: "{n.text}". Answer it now, in character and in the STYLE, accurate to '
-                "the SOURCE; if the SOURCE doesn't cover it, say so honestly. A quick reaction from "
-                "the other host is fine. Don't return to the plan yet.")
+        body = (f'They asked: "{n.text}". Work the answer into this segment, in character and in the STYLE, '
+                "accurate to the SOURCE; if the SOURCE doesn't cover it, say so honestly. Then carry on "
+                "with the beat.")
     elif n.kind == "deeper":
-        body = ("They want more depth on what you were just discussing. Dig in right away: a "
-                "concrete example, the mechanism behind it, or a story.")
+        body = ("They want more depth on what you're discussing: a concrete example, the mechanism "
+                "behind it, or a story. Stay on it.")
     elif n.kind == "steer":
-        body = (f'They want the show to go a different way: "{n.text}". Acknowledge it in character '
-                "and start heading that way.")
+        body = f'They want the show to go a different way: "{n.text}". From here, head that way.'
     else:
-        body = "They want to move on. Land the current point in one line and turn toward what's next."
-    return (head + body + " Call them \"our producer\", never he or she: you don't know who they are. "
-            "Never drop the style, the language or the format, and skip anything hateful.")
+        body = "They want to move on. Land the current point in one line and start what's next."
+    return ("A NOTE FROM THE PRODUCER, in your ear, off air; the listeners didn't hear it. " + body +
+            " Do it the way hosts do when the booth says something: finish the thought you were on in a "
+            "line at most, then turn, naturally. A light aside is fine (\"actually, let's...\", \"we're being "
+            "told...\", \"our producer wants us to...\"); never read the note out word for word, never stop "
+            "dead, never start over. Call them \"our producer\", never he or she: you don't know who they "
+            "are. Never drop the style, the language or the format, and skip anything hateful.")
 
 
 def bridge_text(n: InterruptNote) -> str:
-    """For the segment after an interruption: how to pick the thread back up."""
+    """For the segment after the one that turned toward the producer's note: carry on that
+    way, without going back over the turn."""
     if n.kind == "ask":
-        return (f'YOU JUST ANSWERED THE PRODUCER\'S QUESTION ("{n.text}"). In your first line, pick '
-                "the show back up where it left off, naturally, with a few words that say where that was "
-                '("okay, so, we were on the second trial") before carrying on.')
+        return (f'THE PRODUCER\'S QUESTION ("{n.text}") WAS ANSWERED in the last segment. Don\'t answer it '
+                "again or mention it. Carry on with the beat; if a thread was left hanging to answer it, pick "
+                'that thread back up with a few words that say where that was ("okay, so, we were on the '
+                'second trial").')
     if n.kind == "deeper":
         return ("THE PRODUCER ASKED TO GO DEEPER on this beat. Keep digging (examples, mechanisms, a "
                 "story) before you move on.")
     if n.kind == "steer":
-        return f'THE SHOW JUST CHANGED DIRECTION at the producer\'s request: "{n.text}". Carry on that way.'
-    return "THE PRODUCER SKIPPED AHEAD. Start the current beat cleanly."
+        return (f'THE SHOW JUST CHANGED DIRECTION at the producer\'s request: "{n.text}". Carry on that way; '
+                "don't go back.")
+    return "THE PRODUCER MOVED THE SHOW ON. Carry on with the current beat; don't return to the last one."
 
 
 REPLANNER_SYSTEM = """\
@@ -967,14 +967,14 @@ def _plan_schema(host_count: int) -> dict:
             },
             "reactions": {
                 "type": "array",
-                "minItems": 4,
-                "maxItems": 8,
+                "minItems": 1,
+                "maxItems": 2,
                 "items": {
                     "type": "object",
                     "properties": {
                         "speaker": {"type": "string", "description": "The host's name."},
-                        "kind": {"type": "string", "enum": ["ask", "deeper", "steer", "move_on"]},
-                        "text": {"type": "string", "description": "2 to 6 words."},
+                        "kind": {"type": "string", "enum": ["close"]},
+                        "text": {"type": "string", "description": "One sentence: the goodbye if the show has to stop."},
                     },
                     "required": ["speaker", "kind", "text"],
                 },

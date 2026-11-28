@@ -15,8 +15,8 @@ It checks:
   - albums (playlists) respect who can see them and each pod in them; tags are cleaned up
   - subscriptions to creators and albums feed a Subscriptions list with "new" badges
   - stats: who listened live and on replay, for the owner only
-  - the producer interrupts: unheard audio is dropped, a reaction plays, the hosts
-    answer in a detour, a steer re-plans the rest; listeners can't interrupt
+  - the producer talks to the hosts: nothing is cut, the next segment turns toward
+    the note, a steer re-plans the rest; listeners can't
   - connection requests are accepted; a "connections" pod is visible to bob, not carol or anon
   - bob calls in (under his account name) and the hosts answer; rude call-ins are declined;
     bursts are rate limited; bob can't restyle; alice and bob add context the hosts use
@@ -576,37 +576,32 @@ async def scenario(checks: dict) -> None:
         checks["idle pod refunds unused minutes"] = await credits_for(idle["id"], "refund") >= 1
 
         await memo_scenario(checks, alice_c, bob_c, anon, credits_for, opts)
-        # interrupting: the producer cuts in, asks, then steers
+        # the producer talks to the hosts: nothing is cut, the next segment turns toward it, then a steer re-plans
         pod = (await alice_c.post("/api/shows", json={"request": request(minutes=5), "live": True,
                                                       "visibility": "connections"})).json()
         purl = f"{WS}/ws/show/{pod['id']}"
         host = await Listener("alice-int", purl, alice_cookie).connect()
         fan = await Listener("bob-int", purl, bob_cookie).connect()
-        await host.until(lambda: len(host.of("segment")) >= 2, what="two segments before interrupting")
+        await host.until(lambda: len(host.of("segment")) >= 2, what="two segments before the producer's note")
         await fan.send({"type": "player", "playing": False})       # only the producer is listening now
         await fan.send({"type": "interrupt", "kind": "ask", "text": "me too?", "at": 0})
         await fan.until(lambda: any(e.get("code") == "forbidden" for e in fan.of("error")), what="listener refused")
         checks["only the producer can interrupt"] = True
-        await host.send({"type": "player", "playing": False})      # holding the talk button
-        # Nobody's playing now, so the live clock is frozen: the next tick says exactly where.
-        ticks = len(host.of("tick"))
-        await host.until(lambda: len(host.of("tick")) > ticks, timeout=10, what="a tick after pausing")
-        at = host.of("tick")[-1]["live"]
-        await host.send({"type": "interrupt", "kind": "ask", "text": "why did the serpent talk?", "at": at})
-        await host.until(lambda: any((e.get("interrupt") or {}).get("kind") == "ask" and "INTERJECTION" in e["lines"][0]["text"]
-                                     for e in host.of("segment")), what="the hosts answer the question")
-        truncs = host.of("truncate")
-        detours = [e for e in host.of("segment") if e.get("branch") == "detour"]
-        # Audio voiced ahead of the playhead may have arrived before the cut (a pod's
-        # intro theme gives it a head start), so look at what came after the truncate.
-        frames_after = host.frames_after(truncs[0]) if truncs else []
-        checks["interrupt: rewind, a reaction, then the answer"] = (
-            bool(truncs) and truncs[0]["at"] <= at + 1
-            and detours[0]["lines"][0]["text"] == "REACTION ask!"
-            and detours[0]["start"] == truncs[0]["at"] and "serpent" in detours[1]["lines"][0]["text"]
-            and bool(frames_after) and frames_after[0][1] == truncs[0]["at"]
-            and fan.of("truncate") and fan.of("truncate")[0]["at"] == truncs[0]["at"])
-        await host.until(lambda: any(e["seq"] == detours[-1]["seq"] for e in host.of("segment_end")), what="answer voiced")
+        on_air = max(e["seq"] for e in host.of("segment"))         # the latest segment when the note is sent
+        await host.send({"type": "interrupt", "kind": "ask", "text": "why did the serpent talk?",
+                         "at": (host.of("tick") or [{"live": 0}])[-1]["live"]})
+        await host.until(lambda: any((e.get("interrupt") or {}).get("kind") == "ask" for e in host.of("segment")),
+                         what="the hosts turn toward the producer's note")
+        turn = next(e for e in host.of("segment") if (e.get("interrupt") or {}).get("kind") == "ask")
+        before = next(e for e in host.of("segment") if e["seq"] == turn["seq"] - 1)
+        ended = next(e for e in host.of("segment_end") if e["seq"] == before["seq"])
+        seqs = sorted({e["seq"] for e in host.of("segment")})
+        checks["producer's note: nothing cut, the next segment turns toward it"] = (
+            not host.of("truncate") and not fan.of("truncate")
+            and turn["seq"] > on_air and turn["branch"] == "detour" and "serpent" in turn["lines"][0]["text"]
+            and seqs == list(range(1, seqs[-1] + 1))                 # no segment dropped
+            and turn["start"] == before["start"] + ended["samples"])  # it starts where the one before ended
+        await host.until(lambda: any(e["seq"] == turn["seq"] for e in host.of("segment_end")), what="the turn voiced")
         await host.send({"type": "interrupt", "kind": "steer", "text": "argue the other side",
                          "at": (host.of("tick") or [{"live": 0}])[-1]["live"]})
         await host.until(lambda: any(any("STEERED" in b["title"] for b in e["beats"]) for e in host.of("plan")),

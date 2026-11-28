@@ -99,9 +99,18 @@ export class LivePlayer {
     else this.pause();
   }
 
-  setVolume(v) {
+  /** Set the volume: at once, or gliding there over `ramp` seconds. */
+  setVolume(v, ramp = 0) {
     this.volume = v;
-    this.gain.gain.value = v;
+    const g = this.gain.gain;
+    if (!ramp) {
+      g.value = v;
+      return;
+    }
+    const now = this.ctx.currentTime;
+    g.cancelScheduledValues(now);
+    g.setValueAtTime(g.value, now);
+    g.linearRampToValueAtTime(v, now + ramp);
   }
 
   _seekTo(pos) {

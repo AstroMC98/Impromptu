@@ -20,7 +20,7 @@ import { togglePresenter } from "./presenter.js";
 
 const KEY_NAMES = { " ": "Space", Escape: "Esc", ArrowLeft: "←", ArrowRight: "→", ArrowUp: "↑", ArrowDown: "↓", Enter: "↵" };
 const ACTION_NAMES = {
-  "toggle-play": "Play / pause", callin: "Call in", interrupt: "Hold to interrupt", "add-context": "Add context",
+  "toggle-play": "Play / pause", callin: "Call in", interrupt: "Hold to talk to the hosts", "add-context": "Add context",
   help: "These shortcuts", more: "More", share: "Share", react: "React", restyle: "Restyle", hosts: "The hosts",
   "jump-live": "Jump to live", back15: "Back 15 s", fwd15: "Forward 15 s",
 };
@@ -90,7 +90,7 @@ export const keys = {
     setHtml(div, html`
       ${col("Everywhere", globals)}
       ${s ? col(scopeName(s.name), scoped) : html`<section class="key-col"><h3 class="key-col-h">This screen</h3>
-        <p class="muted small">No extra keys here. On the stage: Space plays, C calls in, hold M to interrupt.</p></section>`}
+        <p class="muted small">No extra keys here. On the stage: Space plays, C calls in, hold M to talk to the hosts.</p></section>`}
       <p class="key-note muted small">Keys stay quiet while you type or a sheet is open.</p>`);
     helpSheet = openSheet({ title: "Keyboard", body: div, className: "keys", wide: true, onClose: () => { helpSheet = null; } });
   },

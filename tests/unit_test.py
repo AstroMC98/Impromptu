@@ -491,11 +491,6 @@ class StubRoom:
     def push_audio(self, seq, pcm):
         self.clock.add_audio(len(pcm) // 2)
 
-    def truncate(self, at, keep_seq, cut):
-        self.events.append({"type": "truncate", "at": at, "keep_seq": keep_seq, "cut": cut})
-        self.clock.audio_end = at
-        self.clock.live = min(self.clock.live, float(at))
-
 
 def _runner(research: bool = False) -> ShowRunner:
     req = ShowRequest(source="x", style="calm", hosts=[{"name": "A"}], minutes=4, research=research)
@@ -843,11 +838,6 @@ async def _():
     gap = int(0.12 * 24_000)
     starts = [e["at"] for e in room.events if e["type"] == "line" and e["seq"] == seg]
     assert starts == [0, 3000 + gap, 3000 + gap + 7000 + gap], starts   # not a share of the characters
-    # an interruption cuts at the line the listener was really in
-    from app.show import _lines_heard
-    lines = [Line(speaker="A", text="x" * 10), Line(speaker="B", text="y" * 90)]
-    assert _lines_heard(lines, 0.2, [0, 9000], 8000) == 1      # still in the short first line
-    assert _lines_heard(lines, 0.2) == 2                        # the character estimate would say the second
 
 
 @check("beats get their start and end from the chapters")
@@ -868,37 +858,75 @@ def _voiced(r: ShowRunner, texts: list[str], seconds: float, **segment) -> Draft
     return d
 
 
-@check("interrupting mid-segment keeps only what was heard")
+@check("a producer's note never cuts the hosts off: the next segment turns toward it, the one after carries on")
 async def _():
-    from app.show import Interrupt
     r = _runner()
-    _voiced(r, ["one", "two", "three", "four"], 4)
-    c, _ = r.add_comment("Jo", "hi", "guest")
-    d2 = _draft(r, segment=SegmentDraft(lines=[Line(speaker="A", text=t) for t in ("five", "six", "seven", "eight")],
-                                        addressed_comment_ids=[c.id]))
+    _voiced(r, ["one", "two", "three", "four"], 4)            # segment 1 is on air
+    d2 = _draft(r)                                            # segment 2, written before the note
+    assert r.interrupt("ask", "why?", 2 * 24_000) is None
+    assert r.interrupt("deeper", "", 2 * 24_000) == "busy"    # one note at a time
+    assert r.room.clock.audio_end == 4 * 24_000 and [ln.text for ln in r.transcript] == ["one", "two", "three", "four"]
+    assert not [e for e in r.room.events if e["type"] == "truncate"]          # nothing rewound, nothing cut
+    assert r._is_stale(d2)                                    # it never saw the note: rewritten, like a call-in
+    r._take_direction()
+    ctx = r._context()[0]
+    assert ctx.direction.kind == "ask" and ctx.lines_wanted == r._segment_lines() + 2
+    text = prompts.writer_input(ctx, r.plan)
+    assert "A NOTE FROM THE PRODUCER" in text and 'They asked: "why?"' in text and "finish the thought" in text
+    d2 = _draft(r, direction=r._direction)
+    assert not r._is_stale(d2)
     r._commit(d2)
-    r.room.clock.add_audio(4 * 24_000)
-    d2.samples = 4 * 24_000
-    assert c.status == "on_deck"
-    it = Interrupt(kind="ask", text="why?", at=6 * 24_000)       # halfway through segment 2
-    r._truncate(it)
-    assert [ln.text for ln in r.transcript] == ["one", "two", "three", "four", "five", "six"]
-    assert it.cut_line == "six" and r.room.clock.audio_end == 6 * 24_000
-    ev = r.room.events[-1]
-    assert ev["type"] == "truncate" and ev["keep_seq"] == 2 and [ln["text"] for ln in ev["cut"]["lines"]] == ["five", "six"]
-    assert c.status == "queued"                                   # "Jo" was in the part they never heard
-    # cutting into segment 1 drops segment 2 altogether
-    r._truncate(Interrupt(kind="move_on", at=1 * 24_000))
-    assert [ln.text for ln in r.transcript] == ["one"] and r.seq == 1 and r.room.events[-1]["keep_seq"] == 1
+    assert d2.branch == "detour" and d2.interrupt == {"kind": "ask", "text": "why?"}
+    assert r._direction is None and r._bridge.kind == "ask"   # taken; the next segment carries on that way
+    nxt = r._context()[0]
+    assert nxt.direction is None and "WAS ANSWERED" in prompts.writer_input(nxt, r.plan)
+    r._commit(_draft(r, bridged=True))
+    assert r._bridge is None
+    assert r.interrupt("ask", "again?", 0) is None            # and the hosts can take another
 
+    # move on and go deeper change the plan before the turning segment is written, and only once
+    r = _runner()
+    _voiced(r, ["a"], 1)
+    assert r.interrupt("move_on", "", 0) is None and r.beat == 0
+    r._take_direction()
+    assert r.beat == 1 and r.beat_lines == 0 and r.room.events[-1]["type"] == "plan"
+    minutes = [b.minutes for b in r.plan.beats]
+    r._take_direction()
+    assert [b.minutes for b in r.plan.beats] == minutes and r.beat == 1
+    r = _runner()
+    _voiced(r, ["a"], 1)
+    r.interrupt("deeper", "", 0)
+    r._take_direction()
+    assert r.plan.beats[0].minutes == 2.5 and r._context()[0].direction.kind == "deeper"
 
-@check("the cut follows the captions' line weighting")
-def _():
-    from app.show import _lines_heard
-    lines = [Line(speaker="A", text=t) for t in ("short", "x" * 100, "<laugh> |no way| also short")]
-    assert _lines_heard(lines, 0.01) == 1
-    assert _lines_heard(lines, 0.2) == 2       # the long line starts early and runs most of the way
-    assert _lines_heard(lines, 0.99) == 3
+    # a steer's re-plan is taken when it lands: for the turning segment if it's quick, else the one after
+    r = _runner()
+    _voiced(r, ["a"], 1)
+    gate = asyncio.Event()
+
+    async def replan(it):
+        await gate.wait()
+        return [Beat(title="new", notes="", minutes=2), Beat(title="wrap", notes="", minutes=1)]
+    r._replan = replan
+    assert r.interrupt("steer", "the other side", 0) is None
+    r._take_direction()                                       # not landed yet: the turning segment is written anyway
+    assert [b.title for b in r.plan.beats] == ["b0", "b1", "b2", "b3"] and r._context()[0].direction.kind == "steer"
+    gate.set()
+    await asyncio.sleep(0)
+    await asyncio.sleep(0)
+    r._take_direction()
+    assert [b.title for b in r.plan.beats] == ["b0", "new", "wrap"] and r.beat == 1 and r._replan_task is None
+    assert r.room.events[-1]["type"] == "plan"
+
+    async def failing(it):
+        raise RuntimeError("no")
+    r = _runner()
+    _voiced(r, ["a"], 1)
+    r._replan = failing
+    assert r.interrupt("steer", "x", 0) is None
+    await asyncio.sleep(0)
+    r._take_direction()                                       # a failed re-plan: the show moves on instead
+    assert r.beat == 1 and [b.title for b in r.plan.beats] == ["b0", "b1", "b2", "b3"]
 
 
 @check("go deeper, move on and steer keep the episode's length")
@@ -909,22 +937,29 @@ def _():
     r._extend_current_beat(1.5)
     assert r.plan.beats[0].minutes == 2.5 and total() == 4.0
     assert r._end_current_beat() and r.beat == 1 and total() == 4.0
+    # moved on to beat 1 but nothing said in it yet: a steer replaces it, so no empty chapter is left
     r._steer_to([Beat(title="new", notes="", minutes=5), Beat(title="wrap", notes="", minutes=5)])
-    assert [b.title for b in r.plan.beats[2:]] == ["new", "wrap"] and r.beat == 2
+    assert [b.title for b in r.plan.beats] == ["b0", "new", "wrap"] and r.beat == 1
     elapsed = r._elapsed_minutes()
-    assert abs(sum(b.minutes for b in r.plan.beats[2:]) - (4 - elapsed)) < 0.05
+    assert abs(sum(b.minutes for b in r.plan.beats[1:]) - (4 - elapsed)) < 0.05
+    # a beat that is on air stays, trimmed to what it used
+    r.beat_lines = 3
+    r._steer_to([Beat(title="newer", notes="", minutes=1)])
+    assert [b.title for b in r.plan.beats] == ["b0", "new", "newer"] and r.beat == 2 and r.beat_lines == 0
 
 
-@check("the writer answers an interruption, then picks the thread back up")
+@check("the writer turns toward the producer's note without stopping, then carries on that way")
 def _():
     from app.models import InterruptNote
     r = _runner()
-    ctx = r._context()[0].model_copy(update={"interjection": InterruptNote(kind="ask", text="why?", cut_line="six")})
+    ctx = r._context()[0].model_copy(update={"direction": InterruptNote(kind="ask", text="why?")})
     text = prompts.writer_input(ctx, r.plan)
-    assert "THE PRODUCER JUST INTERRUPTED" in text and 'They asked: "why?"' in text and '"six"' in text
-    assert "Write at most" in text and "LISTENER COMMENTS" not in text
+    assert "A NOTE FROM THE PRODUCER" in text and 'They asked: "why?"' in text and "finish the thought" in text
+    assert "never stop dead" in text and "Write the next" in text      # a whole segment, not a stop
+    for kind, marker in (("deeper", "more depth"), ("steer", "a different way"), ("move_on", "move on")):
+        assert marker in prompts.direction_text(InterruptNote(kind=kind, text="x"))
     r._bridge = InterruptNote(kind="ask", text="why?")
-    assert "pick the show back up" in prompts.writer_input(r._context()[0], r.plan)
+    assert "WAS ANSWERED" in prompts.writer_input(r._context()[0], r.plan)
 
 
 @check("call-ins get an ETA on the show timeline")
