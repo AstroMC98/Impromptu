@@ -35,7 +35,10 @@ INTRO_FADE_S = 1.5
 STING_FADE_S = 0.6
 OUTRO_RISE_S = 1.5        # the outro creeping in under the voice
 OUTRO_FADE_S = 3.0
-LIVE_INTRO_S = 7.0        # a live pod opens on the theme alone (nothing to duck under yet)
+# A live pod opens on the theme alone (nothing to duck under yet). Plans take ~11 s and the
+# first line a few more, so the theme covers that wait instead of a silent hold: the hosts
+# come in when their audio is ready, which is after the theme in every measured pod.
+LIVE_INTRO_S = 10.0
 LIVE_INTRO_FADE_S = 2.0
 SPEECH_RMS_DBFS = -18.0
 MUSIC_RMS_DBFS = -20.0
