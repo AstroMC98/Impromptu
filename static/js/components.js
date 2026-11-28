@@ -340,8 +340,26 @@ export function captionsKey(store, ctl, pos) {
   return `${line}|${statusText(store, ctl, pos)}`;
 }
 
-/** Detour segments that have been heard by pos. */
-const heardDetours = (store, pos) => store.segments.filter((g) => g.interrupt && g.start <= pos && g.samples !== 0);
+/** Detours heard by pos, as runs: the segments that follow one note sit back to
+ *  back and are one mark. Each has how much of it has played, so the mark grows with the
+ *  playhead instead of painting the part not heard yet. */
+function heardDetours(store, pos) {
+  const runs = [];
+  for (const g of store.segments) {
+    if (!g.interrupt || g.samples === 0) continue;
+    const last = runs[runs.length - 1];
+    const len = store.segLength(g);
+    if (last && last.seq + 1 === g.seq && Math.abs(last.end - g.start) <= store.rate * 0.5) {
+      last.seq = g.seq;
+      last.end = g.start + len;
+    } else {
+      runs.push({ seq: g.seq, first: g.seq, start: g.start, end: g.start + len });
+    }
+  }
+  return runs.filter((d) => d.start <= pos).map((d) => ({ ...d, heard: Math.min(d.end - d.start, pos - d.start) }));
+}
+
+const shownDetours = new Set();   // marks already on screen, so only a new one drops in
 
 /** The segmented chapter bar; widths follow the plan until a chapter has really happened.
  *  Detours drop in as amber pieces where they were heard. */
@@ -358,7 +376,9 @@ export function chapterBar(store, pos, { knob = false } = {}) {
         <span class="cb-fill" style="width:${pct(p.fill)}"></span>
         ${marks.map((g) => {
           const x = Math.min(0.97, (g.start - p.start) / p.flex);
-          return html`<span class="cb-detour" style="left:${pct(x)};width:${pct(Math.min(store.segLength(g) / p.flex, 1 - x))}"></span>`;
+          const fresh = !shownDetours.has(g.first);
+          shownDetours.add(g.first);
+          return html`<span class="cb-detour${fresh ? " fresh" : ""}" style="left:${pct(x)};width:${pct(Math.min(g.heard / p.flex, 1 - x))}"></span>`;
         })}
         ${knob && p.state === "now" ? html`<span class="cb-knob" style="left:${pct(p.fill)}"></span>` : ""}
       </span>`;
@@ -368,7 +388,9 @@ export function chapterBar(store, pos, { knob = false } = {}) {
 export function chapterBarKey(store, pos) {
   const now = store.chapterAt(pos);
   const parts = store.chapterBar(pos);
-  return `${store.version}|${now}|${Math.round((parts[now]?.fill || 0) * 200)}|${heardDetours(store, pos).length}`;
+  const detours = heardDetours(store, pos);
+  const grown = detours.length ? Math.round(detours[detours.length - 1].heard / store.rate) : 0;   // once a second while one plays
+  return `${store.version}|${now}|${Math.round((parts[now]?.fill || 0) * 200)}|${detours.length}|${grown}`;
 }
 
 export function chapterLabel(store, pos) {

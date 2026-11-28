@@ -170,12 +170,12 @@
   .chapter-bar.thin .cb-part { height: 3px; }
   .cb-part.done { background: var(--fg); }
   .cb-fill { position: absolute; left: 0; top: 0; bottom: 0; border-radius: 2px; background: var(--fg); }
-  /* a detour: an amber piece where the producer's interruption was heard */
+  /* a detour: an amber piece where the hosts turned toward the producer's note */
   .cb-detour {
     position: absolute; top: -1px; bottom: -1px; min-width: 4px; border-radius: 2px; background: var(--amber);
     box-shadow: 0 0 8px color-mix(in oklch, var(--amber) 70%, transparent); transform-origin: top;
-    animation: detour-drop var(--dur-bouncy) var(--spring-bouncy) both;
   }
+  .cb-detour.fresh { animation: detour-drop var(--dur-bouncy) var(--spring-bouncy) both; }   /* drops in once, then grows quietly */
   @keyframes detour-drop { from { transform: translateY(-10px) scaleY(2.4); opacity: 0; } }
   .cb-knob {
     position: absolute; top: 50%; width: 14px; height: 14px; margin: -7px 0 0 -7px; border-radius: 50%;

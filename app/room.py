@@ -657,7 +657,8 @@ class ShowRoom:
         self.ended_reason = reason
         self.ended_at = time.monotonic()
         self._set_state("ended")
-        self._broadcast(json.dumps({"type": "ended", "reason": reason}))
+        # end: where the show's audio ends (samples), so the chapter bar can fit the last chapter.
+        self._broadcast(json.dumps({"type": "ended", "reason": reason, "end": self.clock.audio_end}))
 
         status = {"error": "failed", "shutdown": "interrupted"}.get(reason, "finished")
         audio = None

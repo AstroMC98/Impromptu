@@ -24,6 +24,8 @@ export class ShowStore {
     this.segments = [];
     this.segBySeq = new Map();
     this.chapterStarts = new Map();
+    this.finalSeq = null;      // the sign-off segment, once announced
+    this.endAt = null;         // where the audio ends, once the show has
     this.comments = new Map();
     this.context = new Map();
     this.styles = new Map();     // style rev -> { accent, label, vibe }
@@ -71,6 +73,8 @@ export class ShowStore {
     this.segments = [];
     this.segBySeq.clear();
     for (const seg of s.segments) this._addSegment(seg);
+    this.finalSeq = s.segments.find((g) => g.final)?.seq ?? null;
+    this.endAt = s.ended ? s.clock.audio_end : null;
     this.chapterStarts = new Map(s.chapters.map((c) => [c.i, c.start]));
     this.comments = new Map(s.comments.map((c) => [c.id, c]));
     this.context = new Map(s.context.map((x) => [x.id, x]));
@@ -106,6 +110,8 @@ export class ShowStore {
     this.hearts = data.show.counts?.hearts || 0;
     this.state = "ended";
     this.ended = data.show.ended_reason || data.show.status;
+    this.endAt = data.show.samples;
+    this.finalSeq = data.segments.find((g) => g.final)?.seq ?? null;
     this.clock = { live: data.show.samples, audio_end: data.show.samples, playing: false, speed: 1, at: performance.now() };
     this._changed({ type: "replay" });
   }
@@ -117,7 +123,10 @@ export class ShowStore {
         this.plan = e;
         Object.assign(this.show, { title: e.title, tagline: e.tagline, about: e.about, hosts: e.hosts });
         break;
-      case "segment": this._addSegment({ ...e, samples: null }); break;
+      case "segment":
+        this._addSegment({ ...e, samples: null });
+        if (e.final) this.finalSeq = e.seq;          // the sign-off: the show's end is in sight
+        break;
       case "line": {   // where a line starts in its segment's audio (each line is voiced on its own)
         const seg = this.segBySeq.get(e.seq);
         if (seg) {
@@ -158,7 +167,11 @@ export class ShowStore {
         this._clock(e);
         this._changed(e);
         return;  // ticks don't bump the version: nothing structural changed
-      case "ended": this.ended = e.reason; this.state = "ended"; break;
+      case "ended":
+        this.ended = e.reason;
+        this.state = "ended";
+        this.endAt = Number.isFinite(e.end) ? e.end : this.clock.audio_end;   // where the audio really ends
+        break;
       case "saved": this.saved = e; break;
       default: return;
     }
@@ -210,6 +223,14 @@ export class ShowStore {
   segLength(seg) {
     if (seg.samples !== null && seg.samples !== undefined) return seg.samples;
     return Math.max(seg.received || 0, seg.estimate);
+  }
+
+  /** Where the show ends, in samples, once that is known: exactly after "ended" (and in
+   *  a replay), or from the sign-off segment's length while it is still being voiced. */
+  showEnd() {
+    if (this.endAt !== null && this.endAt !== undefined) return this.endAt;
+    const last = this.finalSeq !== null ? this.segBySeq.get(this.finalSeq) : null;
+    return last ? last.start + this.segLength(last) : null;
   }
 
   segmentAt(pos) {
@@ -315,19 +336,33 @@ export class ShowStore {
     return current;
   }
 
-  /** [{ title, flex, fill (0..1), state: done|now|later, start }] for the chapter bar. */
+  /** [{ title, flex, fill (0..1), state: done|now|later, start }] for the chapter bar.
+   *  Widths follow the plan until a chapter has really happened; once the show's end is
+   *  known, the last chapter is as long as it really was and chapters never reached are
+   *  left off, so the bar fills to its end exactly when the audio does. */
   chapterBar(pos) {
-    const beats = this.beats();
+    let beats = this.beats();
     const now = this.chapterAt(pos);
+    const end = this.showEnd();
+    if (end !== null && this.chapterStarts.size) {
+      // chapters are entered in order, so the ones never reached are a tail
+      let reached = beats.length;
+      while (reached > 1 && this.chapterStarts.get(reached - 1) === undefined) reached -= 1;
+      beats = beats.slice(0, reached);
+    }
     return beats.map((b, i) => {
       const start = this.chapterStarts.get(i);
-      const next = this.chapterStarts.get(i + 1);
+      let next = this.chapterStarts.get(i + 1);
+      if (next === undefined && end !== null && i === beats.length - 1 && start !== undefined) next = Math.max(end, start + 1);
       const planned = Math.max(0.2, b.minutes || 1) * 60 * this.rate;
       const actual = start !== undefined && next !== undefined ? next - start : null;
       const flex = actual ?? planned;
       let fill = 0;
       if (i < now) fill = 1;
-      else if (i === now && start !== undefined) fill = Math.min(0.98, (pos - start) / (actual ?? planned));
+      else if (i === now && start !== undefined) {
+        // open-ended (the plan's guess): never quite full; measured: all the way
+        fill = actual !== null ? Math.min(1, (pos - start) / actual) : Math.min(0.98, (pos - start) / planned);
+      }
       return { title: b.title, flex, fill: Math.max(0, fill), state: i < now ? "done" : i === now ? "now" : "later", start };
     });
   }
