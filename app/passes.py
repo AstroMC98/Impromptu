@@ -77,6 +77,29 @@ def seat_uid(seat: int) -> str:
     return f"seat-{seat}"
 
 
+def is_seat(uid: str | None) -> bool:
+    return bool(uid) and uid.startswith("seat-")
+
+
+def session_ok(settings: Settings, uid: str | None, now: float | None = None) -> bool:
+    """A seat's session is only as good as the passes: once they're off or past their date,
+    the cookie on a judge's phone stops working too (main.current_user)."""
+    if not is_seat(uid):
+        return True
+    if not enabled(settings):
+        return False
+    until = expires_at(settings)
+    return until is None or (now if now is not None else time.time()) < until
+
+
+def cookie_max_age(settings: Settings, default: int, now: float | None = None) -> int:
+    """A seat's cookie never outlives the passes."""
+    until = expires_at(settings)
+    if until is None:
+        return default
+    return max(1, min(default, int(until - (now if now is not None else time.time()))))
+
+
 def host_email(settings: Settings) -> str:
     if settings.demo_pass_host_email:
         return settings.demo_pass_host_email.strip().lower()

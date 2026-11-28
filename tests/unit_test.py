@@ -3660,6 +3660,12 @@ def _():
         raise AssertionError("seat 9 of 5 got a token")
     except ValueError:
         pass
+    # a seat's session (and its cookie) ends with the passes; everyone else's is untouched
+    assert passes.session_ok(dated, "seat-2", now=end - 10) and not passes.session_ok(dated, "seat-2", now=end)
+    assert passes.session_ok(dated, "someone-else", now=end + 99) and passes.session_ok(dated, None)
+    assert not passes.session_ok(_pass_settings(demo_pass_secret=""), "seat-2")   # passes off: seat sessions off
+    assert passes.cookie_max_age(dated, 30 * 86400, now=end - 7200) == 7200
+    assert passes.cookie_max_age(st, 30 * 86400) == 30 * 86400
 
 
 @check("seat passes: admitting a seat makes its account, tops it up, connects it to the presenter, and is idempotent")

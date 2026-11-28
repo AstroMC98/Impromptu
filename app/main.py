@@ -252,7 +252,10 @@ async def no_stale_ui(request: Request, call_next):
 # ---- helpers -------------------------------------------------------------------
 
 async def current_user(conn: HTTPConnection) -> User | None:
-    return await accounts.get(auth.session_uid(conn.cookies.get(COOKIE)))
+    uid = auth.session_uid(conn.cookies.get(COOKIE))
+    if not passes_mod.session_ok(settings, uid):     # a seat pass's session ends with the passes
+        return None
+    return await accounts.get(uid)
 
 
 async def require_user(request: Request) -> User:
@@ -813,11 +816,17 @@ async def sign_in_dev(body: DevSignIn, request: Request) -> JSONResponse:
     return res
 
 
-@app.get("/pass/{token}", include_in_schema=False)
-async def seat_pass(token: str, request: Request) -> RedirectResponse:
-    """A printed seat pass (passes.py): sign the scanner into that seat and send them to the
-    presenter's pod on air. 404 for anything that isn't a current pass, so the URL space
-    gives nothing away."""
+PASS_PAGE = """<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Take seat {seat}?</title><meta name="robots" content="noindex">
+<style>body{{margin:0;min-height:100vh;display:grid;place-items:center;background:#FBFBFD;color:#14161D;font:500 16px/1.5 Manrope,"Segoe UI",system-ui,sans-serif}}
+main{{max-width:380px;padding:32px 24px;display:flex;flex-direction:column;gap:18px}}h1{{margin:0;font:500 32px/1.05 inherit;letter-spacing:-.04em}}
+p{{margin:0;color:#535968}}button,a.q{{display:flex;justify-content:center;align-items:center;height:48px;border-radius:999px;border:0;font:700 15px/1 inherit;cursor:pointer;text-decoration:none}}
+button{{background:#14161D;color:#fff}}a.q{{background:#EFF0F5;color:#14161D}}</style></head>
+<body><main><h1>Take seat {seat}?</h1><p>You're signed in as <b>{name}</b>. This card signs you in as Seat {seat} instead; your own account stays as it is and you can sign back into it any time.</p>
+<form method="post" action="/pass/{token}"><button type="submit">Take seat {seat}</button></form><a class="q" href="/">Keep my account</a></main></body></html>"""
+
+
+async def _take_seat(token: str, request: Request) -> RedirectResponse:
     seat = passes_mod.seat_for(settings, token)
     if seat is None:
         raise HTTPException(status_code=404, detail="Not found.")
@@ -826,8 +835,30 @@ async def seat_pass(token: str, request: Request) -> RedirectResponse:
     user = await passes_mod.admit(store, accounts, settings, seat)
     res = RedirectResponse(await passes_mod.landing(store, rooms, settings), status_code=303)
     res.headers["Cache-Control"] = "no-store"
-    _set_session(res, user.uid)
+    res.set_cookie(COOKIE, auth.issue_session(user.uid), max_age=passes_mod.cookie_max_age(settings, SESSION_MAX_AGE),
+                   httponly=True, samesite="lax", secure=auth.secure, path="/")
     return res
+
+
+@app.get("/pass/{token}", include_in_schema=False)
+async def seat_pass(token: str, request: Request) -> Response:
+    """A printed seat pass (passes.py): sign the scanner into that seat and send them to the
+    presenter's pod on air. 404 for anything that isn't a current pass, so the URL space gives
+    nothing away. A phone that is already signed in isn't swapped by a GET (that would be a
+    login-CSRF): it gets a page that asks, and the POST below does the swap."""
+    if passes_mod.seat_for(settings, token) is None:
+        raise HTTPException(status_code=404, detail="Not found.")
+    current = await current_user(request)
+    if current is not None and not passes_mod.is_seat(current.uid):
+        page = PASS_PAGE.format(seat=passes_mod.seat_for(settings, token), name=html.escape(current.name), token=html.escape(token))
+        return HTMLResponse(page, headers={"Cache-Control": "no-store"})
+    return await _take_seat(token, request)
+
+
+@app.post("/pass/{token}", include_in_schema=False)
+async def seat_pass_confirm(token: str, request: Request) -> RedirectResponse:
+    _require_origin(request)
+    return await _take_seat(token, request)
 
 
 @app.delete("/api/auth/session")
