@@ -169,6 +169,14 @@ class Accounts:
         await self.store.put_edge(other.uid, me.uid, self._edge(me, "connected", now))
         return "connected"
 
+    async def pair(self, a: User, b: User) -> None:
+        """Connect two accounts outright, no request step: for prepared accounts (passes.py)."""
+        if a.uid == b.uid:
+            return
+        now = time.time()
+        await self.store.put_edge(a.uid, b.uid, self._edge(b, "connected", now))
+        await self.store.put_edge(b.uid, a.uid, self._edge(a, "connected", now))
+
     async def remove(self, me: User, other_uid: str) -> None:
         """Decline, cancel, or disconnect: both sides forget each other."""
         await self.store.delete_edge(me.uid, other_uid)

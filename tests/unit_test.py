@@ -3628,6 +3628,63 @@ async def _():
         assert (await c.post("/v1beta/models/gemini-x:generateContent", json={"contents": []})).status_code == 404
 
 
+# ---- seat passes (app/passes.py) ----------------------------------------------------
+
+def _pass_settings(**kw) -> Settings:
+    base = dict(data_dir=tempfile.mkdtemp(prefix="pass-"), demo_pass_secret="card-secret", demo_pass_seats=5,
+                admin_emails="boss@example.com", demo_reset_credits=30, signup_credits=5)
+    return Settings(**{**base, **kw})
+
+
+@check("seat passes: tokens are per seat, forged or out-of-range ones open nothing, and they expire")
+def _():
+    from app import passes
+    st = _pass_settings()
+    t3 = passes.token(st, 3)
+    assert passes.seat_for(st, t3) == 3 and t3.startswith("s3-")
+    assert passes.seat_for(st, passes.token(st, 1)) == 1 and passes.token(st, 1) != t3
+    assert passes.seat_for(st, "s3-" + "0" * 24) is None                    # forged signature
+    assert passes.seat_for(st, t3.replace("s3-", "s6-")) is None            # seat 6 of 5
+    assert passes.seat_for(st, "") is None and passes.seat_for(st, "../x") is None
+    other = _pass_settings(demo_pass_secret="another")
+    assert passes.seat_for(other, t3) is None                               # another secret, another deck
+    assert passes.seat_for(Settings(data_dir=st.data_dir), t3) is None      # no secret: feature off
+    dated = _pass_settings(demo_pass_until="2026-12-05")
+    import calendar
+    end = calendar.timegm(time.strptime("2026-12-06", "%Y-%m-%d"))          # the UTC midnight that ends 5 Dec
+    assert passes.expires_at(dated) == end
+    assert passes.seat_for(dated, passes.token(dated, 2), now=end - 36 * 3600) == 2
+    assert passes.seat_for(dated, passes.token(dated, 2), now=end + 1) is None
+    try:
+        passes.token(st, 9)
+        raise AssertionError("seat 9 of 5 got a token")
+    except ValueError:
+        pass
+
+
+@check("seat passes: admitting a seat makes its account, tops it up, connects it to the presenter, and is idempotent")
+async def _():
+    from app import passes
+    st = _pass_settings()
+    s = LocalStore(st.data_dir)
+    acc = Accounts(s, st.admins, st.signup_credits)
+    await acc.sign_in({"uid": "boss", "email": "boss@example.com", "name": "The Presenter"})
+    seat = await passes.admit(s, acc, st, 3)
+    assert seat.uid == "seat-3" and seat.name == "Seat 3" and not seat.admin and seat.credits == 30
+    assert await acc.connected("seat-3", "boss") and await acc.connected("boss", "seat-3")
+    await acc.adjust_credits("seat-3", -12, reason="pod", show_id="x")
+    again = await passes.admit(s, acc, st, 3)
+    assert again.credits == 30 and len(await acc.connection_ids("boss")) == 1   # topped up, not doubled
+    boss = await acc.get("boss")
+    assert boss.credits == 5                                                 # the presenter's balance is untouched
+    # a seat scanned before the presenter has ever signed in: the account still works, just unconnected
+    lone = _pass_settings(admin_emails="nobody@example.com")
+    s2 = LocalStore(lone.data_dir)
+    acc2 = Accounts(s2, lone.admins, lone.signup_credits)
+    first = await passes.admit(s2, acc2, lone, 1)
+    assert first.credits == 30 and await acc2.connection_ids("seat-1") == []
+
+
 def main() -> int:
     width = max(len(n) for n, _, _ in RESULTS)
     for name, ok, err in RESULTS:

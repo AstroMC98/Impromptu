@@ -95,6 +95,14 @@ class Settings(BaseSettings):
     # Demo version: a button on the You page brings anyone's balance back up to this many
     # credits, as often as they like (it never takes credits away). 0 hides the button.
     demo_reset_credits: int = 30
+    # Seat passes for a live demo (app/passes.py): /pass/<token> signs the scanner into a
+    # prepared seat account (Seat 1 to Seat N) that is already connected to the presenter and
+    # topped up, then sends them to the presenter's live pod. Off unless the secret is set;
+    # the tokens stop working after DEMO_PASS_UNTIL (a date, YYYY-MM-DD, end of that day UTC).
+    demo_pass_secret: str = ""
+    demo_pass_seats: int = 5
+    demo_pass_until: str = ""
+    demo_pass_host_email: str = ""    # "" = the first ADMIN_EMAILS address
 
     # ---- voice memos (a memo becomes a finished, pre-recorded pod; see memo.py) ----
     # Uploads go to Gemini inline, and requests cap at 20 MB after base64.

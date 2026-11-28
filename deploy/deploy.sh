@@ -23,6 +23,9 @@
 #   VOICE_CLONING          default false: "your own voice" (/you/voice)
 #   CUSTOM_FACES           default true: "Draw a face" on your personas, ~16 cents a draw (app/faces.py)
 #   MEMORY_ENABLED         default true: hosts remember what you approve (the Memory page, each host's notebook)
+#   DEMO_PASS_SECRET       unset = off: seat passes, /pass/<token> QR codes that sign a judge into "Seat N",
+#                          connected to the first admin and topped up (app/passes.py); DEMO_PASS_SEATS (5),
+#                          DEMO_PASS_UNTIL (YYYY-MM-DD, after which the printed cards stop working)
 # To change the Gemini key later:
 #   printf '%s' 'new key' | gcloud secrets versions add gemini-api-key --data-file=- --project PROJECT_ID
 # then re-run this script (Cloud Run reads :latest at deploy time).
@@ -181,6 +184,10 @@ ENV_VARS+="|CUSTOM_VOICES=$CUSTOM_VOICES|VOICES_PER_USER=$VOICES_PER_USER|VOICE_
 ENV_VARS+="|CUSTOM_VOICES=$CUSTOM_VOICES|VOICES_PER_USER=$VOICES_PER_USER|VOICE_CLONING=$VOICE_CLONING"
 # Unset, memory is off on GCP (config.py), so it has to be said here.
 ENV_VARS+="|MEMORY_ENABLED=$MEMORY_ENABLED"
+# Seat passes for a live demo (app/passes.py): off unless DEMO_PASS_SECRET is set in the
+# environment running this script. --set-env-vars replaces everything, so they're repeated here.
+ENV_VARS+="|DEMO_PASS_SECRET=${DEMO_PASS_SECRET:-}|DEMO_PASS_SEATS=${DEMO_PASS_SEATS:-5}|DEMO_PASS_UNTIL=${DEMO_PASS_UNTIL:-}"
+ENV_VARS+="|DEMO_PASS_HOST_EMAIL=${DEMO_PASS_HOST_EMAIL:-}"
 g run deploy "$SERVICE" \
   --image "$IMAGE" --region "$REGION" --service-account "$RUN_SA" \
   --allow-unauthenticated --execution-environment gen2 \

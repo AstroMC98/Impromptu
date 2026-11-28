@@ -118,7 +118,7 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 from fastapi import Body, FastAPI, File, Form, HTTPException, Request, UploadFile, WebSocket, WebSocketDisconnect
-from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response
 from typing import Literal
 
 from pydantic import BaseModel, Field, ValidationError
@@ -131,6 +131,7 @@ from . import memo as memo_mod
 from . import memory
 from . import notebook
 from . import notes as notes_mod
+from . import passes as passes_mod
 from .accounts import Accounts, User, published
 from .auth import COOKIE, SESSION_MAX_AGE, Auth, AuthError, client_ip, same_origin
 from . import stats as stats_mod
@@ -808,6 +809,23 @@ async def sign_in_dev(body: DevSignIn, request: Request) -> JSONResponse:
         "uid": Auth.dev_uid(email), "email": email, "name": body.name.strip() or email.split("@")[0],
     })
     res = JSONResponse({"me": user.me()})
+    _set_session(res, user.uid)
+    return res
+
+
+@app.get("/pass/{token}", include_in_schema=False)
+async def seat_pass(token: str, request: Request) -> RedirectResponse:
+    """A printed seat pass (passes.py): sign the scanner into that seat and send them to the
+    presenter's pod on air. 404 for anything that isn't a current pass, so the URL space
+    gives nothing away."""
+    seat = passes_mod.seat_for(settings, token)
+    if seat is None:
+        raise HTTPException(status_code=404, detail="Not found.")
+    if not SIGN_IN_LIMIT.take(_ip(request)):
+        raise HTTPException(status_code=429, detail="Too many sign-in attempts. Wait a minute.")
+    user = await passes_mod.admit(store, accounts, settings, seat)
+    res = RedirectResponse(await passes_mod.landing(store, rooms, settings), status_code=303)
+    res.headers["Cache-Control"] = "no-store"
     _set_session(res, user.uid)
     return res
 
