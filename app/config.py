@@ -49,6 +49,10 @@ class Settings(BaseSettings):
     tight_handovers: bool = True
     speech_by_turn: bool = False
     speech_turn_words: int = 90          # a longer run is split, so no turn takes too long to voice
+    # A live pod plays each line as it streams, so it can't be levelled whole like a rendered
+    # one; instead a gain per speaker is learned from their earlier lines (audio.VoiceLevel),
+    # within +-6 dB. Off, every line plays at the level the speech engine gave it.
+    live_level: bool = True
 
     # Custom voices (voices.py; docs/plans/custom-voices.md). A Google project holds
     # voice_slots saved voices, shared by every user AND every environment on the same

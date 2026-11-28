@@ -206,6 +206,69 @@ class EdgeTrim:
         return held[: int(EDGE_TAIL_S * self.rate) * 2] if self.tail else held
 
 
+# ---- one level for every voice ------------------------------------------------------------
+# Each line is its own speech call, and two Gemini voices can sit several dB apart. A rendered
+# pod is levelled whole in the mixer; a live pod plays each line as it streams, so there is
+# nothing whole to measure. Instead the live show learns a gain per speaker from the lines
+# they have already said and applies it to their next ones: no added latency, and the first
+# line of a voice plays as it came.
+
+LEVEL_TARGET_DBFS = -18.0   # what mixer.SPEECH_RMS_DBFS levels rendered speech to
+LEVEL_MAX_DB = 6.0          # never push a voice further than this either way
+LEVEL_GATE_DBFS = -50.0     # quieter blocks are pauses, left out of the measurement
+LEVEL_MIN_S = 0.6           # a shorter stretch of voice says too little about a speaker
+
+
+def active_level(pcm: bytes, rate: int) -> tuple[float, float]:
+    """(RMS of the blocks that aren't near-silent, full scale = 1; seconds of such audio)."""
+    import numpy as np
+
+    x = np.frombuffer(pcm, dtype="<i2").astype(np.float32) / np.float32(32768.0)
+    block = max(1, int(0.1 * rate))
+    whole = len(x) // block * block
+    if not whole:
+        return 0.0, 0.0
+    energy = (x[:whole].reshape(-1, block) ** 2).mean(axis=1)
+    kept = energy[energy > 10 ** (LEVEL_GATE_DBFS / 10)]
+    if not len(kept):
+        return 0.0, 0.0
+    return float(np.sqrt(kept.mean())), len(kept) * block / rate
+
+
+class VoiceLevel:
+    """A gain per speaker, learned from what they have said so far."""
+
+    def __init__(self, target_dbfs: float = LEVEL_TARGET_DBFS, max_db: float = LEVEL_MAX_DB):
+        self.target = 10 ** (target_dbfs / 20)
+        self.limit = 10 ** (max_db / 20)
+        self._rms: dict[str, float] = {}
+
+    def gain(self, speaker: str) -> float:
+        rms = self._rms.get(speaker)
+        if not rms:
+            return 1.0
+        return min(self.limit, max(1 / self.limit, self.target / rms))
+
+    def learn(self, speaker: str, pcm: bytes, rate: int) -> None:
+        """Fold a finished line, as it came from the speech engine (before any gain), into
+        what is known about the speaker. Silence and very short lines teach nothing."""
+        rms, seconds = active_level(pcm, rate)
+        if rms <= 0 or seconds < LEVEL_MIN_S:
+            return
+        old = self._rms.get(speaker)
+        self._rms[speaker] = rms if old is None else 0.6 * old + 0.4 * rms
+
+    @staticmethod
+    def apply(pcm: bytes, gain: float) -> bytes:
+        """The audio scaled by `gain`, clipped to 16 bits. Whole samples in, whole samples out."""
+        if not pcm or abs(gain - 1.0) < 0.01:
+            return pcm
+        import numpy as np
+
+        x = np.frombuffer(pcm, dtype="<i2").astype(np.float32) * np.float32(gain)
+        return np.clip(x, -32768, 32767).astype("<i2").tobytes()
+
+
 # ---- where to cut a host off -------------------------------------------------------------
 
 CUT_TAIL_S = 0.05          # a breath of the pause kept after the last finished phrase

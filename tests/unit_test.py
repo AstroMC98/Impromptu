@@ -3802,6 +3802,34 @@ def _():
     assert "at least one follow-up" in interview
 
 
+@check("live levelling: a quiet voice comes up and a loud one down within the clamp; short or silent lines teach nothing")
+def _():
+    import numpy as np
+    from app.audio import LEVEL_MAX_DB, VoiceLevel
+    rate = 24_000
+
+    def tone(dbfs: float, seconds: float = 1.5) -> bytes:
+        t = np.arange(int(rate * seconds)) / rate
+        return (np.sin(2 * np.pi * 180 * t) * (10 ** (dbfs / 20)) * np.sqrt(2) * 32767).astype("<i2").tobytes()
+
+    lv = VoiceLevel()
+    assert lv.gain("Ann") == 1.0                                   # nothing known yet: as it came
+    lv.learn("Ann", tone(-30), rate)
+    top = 10 ** (LEVEL_MAX_DB / 20)
+    assert abs(lv.gain("Ann") - top) < 0.01 * top                  # +12 dB wanted, clamped to +6
+    lv.learn("Bob", tone(-12), rate)
+    loud = lv.gain("Bob")
+    assert 0.45 < loud < 0.55                                      # -12 to -18 dBFS: about half
+    lv.learn("Cat", tone(-24, seconds=0.3), rate)                  # too short to judge a voice by
+    lv.learn("Dan", b"\x00\x00" * rate, rate)                      # silence
+    assert lv.gain("Cat") == 1.0 and lv.gain("Dan") == 1.0
+    out = np.frombuffer(VoiceLevel.apply(tone(-12), loud), dtype="<i2") / 32768.0
+    assert abs(20 * np.log10(np.sqrt(np.mean(out ** 2))) + 18) < 0.6   # lands near -18 dBFS
+    assert VoiceLevel.apply(b"\x01\x00", 1.0) == b"\x01\x00"         # unity gain: untouched
+    lv.learn("Bob", tone(-30), rate)                               # a quiet line pulls the estimate, not all the way
+    assert loud < lv.gain("Bob") < top
+
+
 def main() -> int:
     width = max(len(n) for n, _, _ in RESULTS)
     for name, ok, err in RESULTS:

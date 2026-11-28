@@ -33,6 +33,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
+import math
 import random
 import re
 import time
@@ -44,7 +45,7 @@ from .clock import LiveClock
 from .config import Settings
 from .limits import COMMENT_CHARS, COMMENTS_PER_SHOW, NAME_CHARS, QUEUED_COMMENTS_PER_SHOW
 from .llm import Gemini, creator_host
-from .audio import EdgeTrim, cut_turn, lay_under, voiced_spans
+from .audio import EdgeTrim, VoiceLevel, cut_turn, lay_under, voiced_spans
 from .models import (
     Beat, ContextBrief, ContextItem, InterruptNote, Line, ListenerComment, SegmentContext, SegmentDraft, ShowPlan,
     ShowRequest,
@@ -296,6 +297,8 @@ class ShowRunner:
         self.words_per_sec = WORDS_PER_SECOND
         self.write_s = WRITE_SECONDS_GUESS        # how long a writer call takes
         self.speech_lag_s = SPEECH_LAG_GUESS      # how long until speech starts streaming
+        self.levels = VoiceLevel()                # a gain per speaker, learned as the show goes (LIVE_LEVEL)
+        self._level_logged: dict[str, int] = {}   # the last gain (in whole dB) logged per speaker
         self._voicing_end = 0                     # estimated end of the segment streaming in now
         self._rate_measured = False
         self._unsent_chars = 0          # committed text not yet voiced
@@ -1126,10 +1129,17 @@ class ShowRunner:
                     voiced = bytearray()      # this line's audio, to find where the voice is in it
                     carry = b""
                     trim: EdgeTrim | None = None
+                    # Levelling: the gain this speaker earned from their earlier lines, fixed for
+                    # the whole line; what this line sounded like as it came is kept to learn from.
+                    speaker = draft.lines[i].speaker
+                    gain = self.levels.gain(speaker) if self.settings.live_level else 1.0
+                    as_came = bytearray()
 
                     def play(data: bytes) -> None:
                         nonlocal samples
                         if data:
+                            as_came.extend(data)
+                            data = VoiceLevel.apply(data, gain)
                             self.room.push_audio(draft.seq, data)
                             voiced.extend(data)
                             samples += len(data) // 2
@@ -1158,6 +1168,12 @@ class ShowRunner:
                         carry = data[cut:]
                         if cut:
                             play(trim.feed(data[:cut]) if trim is not None else data[:cut])
+                    if self.settings.live_level and as_came:
+                        self.levels.learn(speaker, bytes(as_came), self.rate)
+                        db = round(20 * math.log10(self.levels.gain(speaker)))
+                        if db != self._level_logged.get(speaker, 0):
+                            self._level_logged[speaker] = db
+                            log.info("segment %d: %s's next lines levelled %+d dB", draft.seq, speaker, db)
                     # The line is all here (usually well before it has played): say where the
                     # voice is in it, so the captions can pace their words by it.
                     try:
