@@ -520,6 +520,7 @@ class ListenerComment(BaseModel):
     research: ContextBrief | None = None     # what the research desk found for it
     research_failed: bool = False            # it looked, and came back empty
     returning: str = ""                      # what the hosts remember about this caller (memory.py)
+    check: bool = False                      # "Check that": the listener doubts a claim and wants it verified
 
 
 class SegmentContext(BaseModel):

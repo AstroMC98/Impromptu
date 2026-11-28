@@ -103,6 +103,7 @@ export function callinForm(ctl, { id, variant = "bar" } = {}) {
       <button type="button" class="round-btn ghost" data-attach aria-label="Attach context to your call-in">${icon("plus", 22, 2.2)}</button>
       <label class="sr-only" for="${id}">Call in to the hosts</label>
       <input id="${id}" name="callin" maxlength="${500}" placeholder="Call in to the hosts" autocomplete="off" enterkeyhint="send">
+      <button type="button" class="round-btn ghost" data-check title="Check that: the hosts verify what they just said" aria-label="Check that: ask the hosts to verify what they just said">${icon("search", 20)}</button>
       <button type="submit" class="round-btn white" aria-label="Send to the hosts">${icon("send", 22)}</button>
       <p class="callin-note" id="${id}-note" hidden>The hosts may remember you for next time. You can turn that off under You, Memory.</p>
     </form>`;
@@ -134,6 +135,15 @@ export function bindCallin(root, ctl) {
         callin: input.value.trim(),
         onSent: (withCallin) => { if (withCallin) input.value = ""; },
       });
+    });
+    // "Check that": with words, they go to the research desk; without, the hosts' last line does.
+    form.querySelector("[data-check]").addEventListener("click", () => {
+      if (ctl.store.ended) return toast("The pod has ended.");
+      const text = input.value.trim();
+      if (ctl.sendComment(text, { check: true })) {
+        input.value = "";
+        toast(text ? "Sent to the research desk." : "Asked the hosts to check that last claim.");
+      }
     });
   }
 }

@@ -173,6 +173,7 @@ class Comment:
     promised_seq: int | None = None   # the segment where the hosts promised to come back to it
     research: str | None = None       # pending | ready | failed: a lookup for it (Research on)
     research_id: int | None = None    # the research context item it came back as
+    check: bool = False               # a "Check that": sent straight to the research desk when it can be
 
     def public(self) -> dict:
         return asdict(self)
@@ -321,11 +322,22 @@ class ShowRunner:
 
     def add_comment(
         self, name: str, text: str, role: str, client_id: str = "", context_id: int | None = None,
-        returning: str = "",
+        returning: str = "", check: bool = False,
     ) -> tuple[Comment | None, str | None]:
-        """Returns (comment, None) or (None, error code)."""
+        """Returns (comment, None) or (None, error code).
+
+        `check` is the listener's "Check that": they doubt what was just said. With no words
+        of their own, the claim is the last line the hosts said. With Research on, the claim
+        goes to the research desk at once and the call-in comes back as a promised one with
+        sources; otherwise the hosts answer it from what they know and say how sure they are."""
         name = (name or "").strip()[:NAME_CHARS] or ("Producer" if role == "producer" else "A listener")
         text = (text or "").strip()[:COMMENT_CHARS]
+        claim = ""
+        if check:
+            last = next((ln for ln in reversed(self.transcript) if ln.text.strip()), None)
+            claim = (text or (last.text.strip() if last else ""))[:200]
+            if not text and claim:
+                text = f'Check that: "{claim}"'[:COMMENT_CHARS]
         if not text:
             return None, "empty"
         if client_id:
@@ -337,7 +349,7 @@ class ShowRunner:
             return None, "line_full"
         comment = Comment(
             id=self._next_comment_id, name=name, text=text, role=role,
-            at=int(self.room.clock.live), client_id=client_id[:40], context_id=context_id,
+            at=int(self.room.clock.live), client_id=client_id[:40], context_id=context_id, check=check,
         )
         self._next_comment_id += 1
         if returning:
@@ -347,6 +359,11 @@ class ShowRunner:
         else:
             comment.eta = self._eta_for(queued)
         self.comments[comment.id] = comment
+        if check and comment.status == "queued" and self._lookups_left():
+            # Straight to the research desk, without waiting for the writers to ask: it comes
+            # back as a promised call-in with the sources attached (_promised_due).
+            comment.status, comment.eta = "promised", None
+            self._start_research(claim or text, comment=comment)
         self._publish_comment(comment)
         self.room.wake.set()
         return comment, None
@@ -519,7 +536,7 @@ class ShowRunner:
             if x:
                 offered_context.add(x.id)
         return ListenerComment(
-            id=c.id, name=c.name, text=c.text, returning=self.returning.get(c.id, ""),
+            id=c.id, name=c.name, text=c.text, returning=self.returning.get(c.id, ""), check=c.check,
             attachment=self._brief(attachment) if attachment else None,
             research=self._brief(research) if research else None,
             research_failed=c.research == "failed" or (c.research == "pending" and c.status == "promised"),

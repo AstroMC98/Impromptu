@@ -234,11 +234,20 @@ export class ShowController {
     return this.store.role !== "visitor" && session.signedIn;
   }
 
-  sendComment(text) {
+  /** A call-in. `check` is "Check that": the hosts verify the claim (their last line when
+   *  `text` is empty) with the research desk and come back with the source. */
+  sendComment(text, { check = false } = {}) {
     if (!this.live || this.store.ended || !this.canTalk) return false;
+    if (check && !text) {
+      // The claim is the line THIS listener is hearing, not the newest one written: the
+      // server is up to a segment ahead of a listener's playhead.
+      const at = Math.floor(this.player.started ? this.player.position() : this.liveEdge());
+      const hit = this.store.lineAt(at);
+      text = hit?.seg?.lines?.[hit.idx]?.text || "";
+    }
     const client_id = uid();
     this.store.remember(client_id);
-    this.socket.send({ type: "comment", text, client_id });
+    this.socket.send(check ? { type: "comment", text, client_id, check: true } : { type: "comment", text, client_id });
     return true;
   }
 

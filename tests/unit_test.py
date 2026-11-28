@@ -3830,6 +3830,35 @@ def _():
     assert loud < lv.gain("Bob") < top
 
 
+@check("check that: an empty call-in takes the hosts' last line, goes straight to the research desk, and comes back promised with sources")
+async def _():
+    r = _runner(research=True)
+    r.gemini = desk = ResearchDesk()
+    assert r.add_comment("Jo", "", "guest", check=True) == (None, "empty")      # nothing said yet, nothing typed
+    r.transcript.append(Line(speaker="A", text="The Moon is about 400,000 km away."))
+    c, err = r.add_comment("Jo", "", "guest", check=True)
+    assert err is None and c.check and c.text == 'Check that: "The Moon is about 400,000 km away."'
+    assert c.status == "promised" and c.research == "pending" and c.eta is None
+    assert not r._context()[0].promised                                        # not due until the lookup lands
+    await asyncio.gather(*list(r._research_tasks))
+    assert c.research == "ready" and desk.asked == ["The Moon is about 400,000 km away."]
+    ctx = r._context()[0]
+    asked = prompts.writer_input(ctx, r.plan)
+    assert [p.id for p in ctx.promised] == [c.id] and "a fact-check" in asked and "name the source" in asked
+    # typed words are the claim; and the comment event carries the flag for the call-in card
+    c2, _ = r.add_comment("Jo", "Is the Moon really that far?", "guest", check=True)
+    assert c2.status == "promised" and c2.public()["check"] is True
+    await asyncio.gather(*list(r._research_tasks))                          # the lookup runs in the background
+    assert desk.asked[-1] == "Is the Moon really that far?" and c2.research == "ready"
+    # Research off: a plain call-in with the claim in it; the hosts say how sure they are
+    plain = _runner()
+    plain.transcript.append(Line(speaker="A", text="Bats are blind."))
+    c3, _ = plain.add_comment("Jo", "", "guest", check=True)
+    assert c3.status == "queued" and c3.research is None and c3.check
+    said = prompts._comment_line(plain._listener_comment(c3, set()))
+    assert "how sure you are" in said and "name the source" not in said
+
+
 def main() -> int:
     width = max(len(n) for n, _, _ in RESULTS)
     for name, ok, err in RESULTS:

@@ -405,7 +405,7 @@ export function callinRow(store, c, pos, { status = true, producer = false } = {
       ${avatar(c.name, callerColor(c.name), 30)}
       <div class="callin-body">
         <span class="callin-head"><strong>${c.name}</strong>${c.role === "producer" && c.name !== "Producer" ? html` <span class="tag">Producer</span>` : ""}
-          ${store.isMine(c) ? html` <span class="tag">You</span>` : ""}
+          ${store.isMine(c) ? html` <span class="tag">You</span>` : ""}${c.check ? html` <span class="tag">Fact check</span>` : ""}
           ${c.at !== undefined ? html`<span class="time">${fmtTime(c.at / store.rate)}</span>` : ""}</span>
         <span class="callin-text">${c.text}</span>
         ${att ? html`<span class="attach">${icon(KIND_ICON[att.kind] || "file", 14)}${att.name}, added as context</span>` : ""}
@@ -451,7 +451,7 @@ export function lineView(store, c, pos) {
     case "promised": {
       const said = c.promised_seq ? store.segBySeq.get(c.promised_seq) : null;
       if (said && pos < said.start) return { state: "next", lamp: "amber", says: `Up next, ${left(said.start)}` };
-      if (c.research === "pending") return { state: "look", lamp: "chase", says: "Looking it up" };
+      if (c.research === "pending") return { state: "look", lamp: "chase", says: c.check ? "Checking that" : "Looking it up" };
       return { state: "back", lamp: "amber", says: "Coming back", back: true };
     }
     case "on_deck": {

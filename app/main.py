@@ -86,7 +86,8 @@ WebSocket protocol
     {"type": "join", "have_from"?, "have_to"?, "lid"?}   have_*: samples already held;
                                                   lid: the browser's listener id (stats)
     {"type": "player", "playing": bool}
-    {"type": "comment", "text", "client_id"}
+    {"type": "comment", "text", "client_id", "check"?}   check: "Check that": verify a claim
+                                                  (text may be empty: the hosts' last line)
     {"type": "react", "n": 1-10}
     {"type": "restyle", "vibe"? | "style"?}       producer
     {"type": "end", "mode": "wrap" | "now"}       producer

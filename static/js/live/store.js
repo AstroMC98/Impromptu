@@ -399,6 +399,7 @@ export class ShowStore {
         // Read out at promised_seq, answered later. Before that segment plays, it's up next.
         const said = c.promised_seq ? this.segBySeq.get(c.promised_seq) : null;
         if (said && pos < said.start) return { label: `Up next · ${onAirIn((said.start - pos) / this.rate)}`, tone: "next" };
+        if (c.check && c.research === "pending") return { label: "Checking that…", tone: "wait" };
         if (c.research === "pending") return { label: "Read out · looking it up…", tone: "wait" };
         return { label: "Read out · they're coming back to it", tone: "wait" };
       }

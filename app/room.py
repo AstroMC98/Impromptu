@@ -449,6 +449,7 @@ class ShowRoom:
                                          self.doc.get("visibility") or "public")
         made, err = self.runner.add_comment(
             conn.name, text, conn.role, client_id=str(msg.get("client_id", "")), returning=returning,
+            check=bool(msg.get("check")),
         )
         if made is not None and self._may_remember(conn):
             said = self.callers.setdefault(conn.uid, {"name": conn.name, "said": []})["said"]
