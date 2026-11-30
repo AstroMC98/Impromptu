@@ -76,6 +76,49 @@ export function statusText(store, ctl, pos) {
   return "";
 }
 
+// ---- the glass box: the segment loop as it stands, for the producer -----------------------------
+
+export function glassKey(store, pos) {
+  const p = store.pipe || {};
+  const playing = store.segmentAt(pos)?.seq ?? "-";
+  return [playing, p.voicing, p.writing, p.queued, p.promised, p.note, p.write_s, p.speech_lag_s,
+          Math.round(p.ahead_s || 0), (p.cache || []).join("/"), p.rewrites, store.ended].join("|");
+}
+
+/** The loop, live: the segment playing, the one being voiced, the one being written with what
+ *  sits in front of its writer, and the numbers the show measures about itself. */
+export function glassBox(store, pos) {
+  const p = store.pipe;
+  if (!p) return html`<div class="glass-box"><span class="gb-h">Glass box</span><span class="gb-note">waiting for the first tick…</span></div>`;
+  const playing = store.segmentAt(pos)?.seq;
+  const front = [p.queued ? `${p.queued} call-in${p.queued === 1 ? "" : "s"}` : "", p.promised ? `${p.promised} promised` : "",
+    p.note ? `a note: ${p.note.replace("_", " ")}` : ""].filter(Boolean).join(" · ");
+  const cache = p.cache && p.cache[1] ? `${Math.round(100 * p.cache[0] / p.cache[1])}% of ${p.cache[1].toLocaleString()} tokens cached` : "cache warming";
+  return html`<div class="glass-box" aria-label="The segment loop, live">
+    <span class="gb-h">The segment loop <span class="gb-live"><span class="dot"></span>live</span></span>
+    <div class="gb-row">
+      <span class="gb-seg play"><b>${playing ?? "–"}</b><span>playing</span></span>
+      <span class="gb-seg voice ${p.voicing ? "" : "idle"}"><b>${p.voicing ?? "–"}</b><span>${p.voicing ? "voicing" : store.ended ? "done" : "voiced"}</span></span>
+      <span class="gb-seg write ${p.writing ? "" : "idle"}"><b>${p.writing ?? "–"}</b><span>${p.writing ? "writing" : store.ended ? "signed off" : "written"}</span></span>
+    </div>
+    <span class="gb-note">${front ? `In front of the writer: ${front}` : "Nothing in front of the writer"}</span>
+    <div class="gb-nums">
+      <span><b>${p.write_s}s</b>to write</span><span><b>${p.speech_lag_s}s</b>to first audio</span>
+      <span><b>${Math.max(0, Math.round(p.ahead_s))}s</b>buffer ahead</span><span><b>${p.rewrites}</b>rewrites</span>
+    </div>
+    <span class="gb-note">${cache}</span>
+  </div>`;
+}
+
+/** A QR of this pod's page over the stage (Shift Q), for the room to scan. */
+export function qrCard(store) {
+  return html`<div class="qr-card" role="dialog" aria-label="Scan to join">
+    <img src="/api/shows/${store.id}/qr.svg" alt="QR code for this pod" width="300" height="300">
+    <b>Scan to listen and call in</b>
+    <span>Signed in with your seat card? It opens straight on this pod.</span>
+  </div>`;
+}
+
 /** Whether the creator can pick the show up again from here: a regular pod that ended whole. */
 const canContinue = (store) => Boolean(store.producer) && (!store.show.kind || store.show.kind === "pod") && store.ended !== "error";
 

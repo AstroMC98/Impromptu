@@ -14,7 +14,7 @@ import { html, setHtml } from "./html.js";
 import { navigate } from "./router.js";
 import { openSheet } from "./ui.js";
 import { paletteOpen, togglePalette } from "./palette.js";
-import { togglePresenter } from "./presenter.js";
+import { toggleGlass, togglePresenter, toggleQr } from "./presenter.js";
 
 // ---- what the keys are called -----------------------------------------------------------------
 
@@ -41,6 +41,8 @@ const GLOBAL = [
   { keys: ["h"], label: "Home", run: () => navigate("/") },
   { keys: [isMac ? "⌘" : "Ctrl", "K"], label: "Jump anywhere", run: () => togglePalette(), chord: "palette" },
   { keys: ["Shift", "P"], label: "Presenter mode", token: "P", run: () => togglePresenter() },
+  { keys: ["Shift", "G"], label: "Glass box: the segment loop, live (your pod)", token: "G", run: () => toggleGlass() },
+  { keys: ["Shift", "Q"], label: "Join QR over the stage (your pod)", token: "Q", run: () => toggleQr() },
   { keys: ["?"], label: "These shortcuts", token: "?", run: () => keys.help() },
   { keys: ["Esc"], label: "Close the sheet", token: null, run: null },
 ];

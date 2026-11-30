@@ -784,6 +784,10 @@ class ShowRoom:
         ev = self.clock_event()
         if conn is not None and conn.producer:
             ev["joined"] = list(self._joined)
+            try:
+                ev["pipe"] = self.runner.pipe()       # the glass box: the loop as it stands
+            except Exception:  # noqa: BLE001  (a tick never fails for a readout)
+                pass
         return ev
 
     def _broadcast_clock(self) -> None:

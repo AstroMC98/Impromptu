@@ -297,6 +297,8 @@ class ShowRunner:
         # the producer's notes to the hosts
         self._direction: Interrupt | None = None       # waiting for the next segment to turn toward it
         self._replan_task: asyncio.Task[list[Beat]] | None = None   # a steer's re-plan, in flight
+        self._voicing: Draft | None = None        # the segment being voiced right now (the glass box)
+        self.rewrites_total = 0                   # drafts thrown away for new input, over the show
         self._bridge: InterruptNote | None = None
         self.interrupts_used = 0
         self._beat_starts: dict[int, int] = {}
@@ -421,6 +423,26 @@ class ShowRunner:
         log.info("the producer's note (%s) at %.1fs; the hosts turn to it at the next segment", kind, at / self.rate)
         return None
 
+    def pipe(self) -> dict:
+        """The segment loop as it stands, for the producer's glass box: which segment is being
+        voiced and which written, what sits in front of the writer, and the numbers the show
+        measures about itself (its write time, its speech latency, the buffer, the cache)."""
+        writing = self._pending is not None and not self._pending.done()
+        queued = len(self._queued_comments())
+        promised = sum(1 for c in self.comments.values() if c.status == "promised")
+        cache = getattr(self.gemini, "last_cache", None) or (0, 0)
+        return {
+            "voicing": self._voicing.seq if self._voicing is not None else None,
+            "writing": (self.seq + 1) if writing and not self.finished_writing else None,
+            "queued": queued, "promised": promised,
+            "note": self._direction.kind if self._direction is not None else None,
+            "write_s": round(self.write_s, 1), "speech_lag_s": round(self.speech_lag_s, 1),
+            "ahead_s": round(self.room.clock.ahead_s(), 1),
+            "cache": [int(cache[0]), int(cache[1])],
+            "rewrites": self.rewrites_total,
+            "beat": self.beat,
+        }
+
     # ---- the loop -------------------------------------------------------------
 
     async def run(self) -> str:
@@ -459,6 +481,7 @@ class ShowRunner:
                     break
                 if verdict == STALE and rewrites < self.settings.max_rewrites:
                     rewrites += 1
+                    self.rewrites_total += 1
                     log.info("new input arrived; rewriting segment %d", self.seq + 1)
                     self._pending = self._start_writing()
                     continue
@@ -470,9 +493,11 @@ class ShowRunner:
                 self._refresh_etas()
                 if not is_final:
                     self._pending = self._start_writing()  # write N+1 while N is voiced
+                self._voicing = draft
                 self._speaking = asyncio.create_task(self._speak(draft))
                 await asyncio.wait([self._speaking])
                 self._speaking = None
+                self._voicing = None
                 if is_final:
                     break
 

@@ -32,6 +32,33 @@
     display: flex; align-items: center; gap: clamp(16px, 4%, 36px);
   }
   .pl-hosts:empty { display: none; }
+  /* ---- the producer's overlays (Shift G, Shift Q) --------------------------------------------- */
+  .pl-glass { position: absolute; right: 18px; top: 64px; z-index: 4; max-width: 420px; }
+  .glass-box { display: flex; flex-direction: column; gap: 8px; padding: 12px 14px; border-radius: 16px; color: #fff;
+    background: rgba(10, 11, 17, .55); backdrop-filter: blur(14px); box-shadow: inset 0 1px 0 rgba(255,255,255,.14), 0 20px 40px -24px rgba(0,0,0,.7);
+    font-size: 12.5px; font-variant-numeric: tabular-nums; }
+  .gb-h { font-size: 11px; font-weight: 800; letter-spacing: .08em; text-transform: uppercase; color: rgba(255,255,255,.7); display: flex; align-items: center; gap: 10px; }
+  .gb-live { display: inline-flex; align-items: center; gap: 5px; color: #fff; }
+  .gb-live .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--tally); }
+  .gb-row { display: flex; gap: 6px; }
+  .gb-seg { flex: 1; display: flex; flex-direction: column; gap: 2px; padding: 8px 10px; border-radius: 11px; background: rgba(255,255,255,.1); min-width: 0; }
+  .gb-seg b { font-size: 20px; font-weight: 700; letter-spacing: -.02em; line-height: 1; }
+  .gb-seg span { font-size: 11px; color: rgba(255,255,255,.7); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .gb-seg.play { background: #fff; color: #14161D; } .gb-seg.play span { color: #535968; }
+  .gb-seg.voice { background: color-mix(in oklch, var(--gel, #8F7BFF) 55%, rgba(255,255,255,.1)); }
+  .gb-seg.write { background: rgba(255,255,255,.14); }
+  .gb-seg.idle { opacity: .55; }
+  .gb-nums { display: flex; gap: 10px; flex-wrap: wrap; }
+  .gb-nums span { display: flex; flex-direction: column; gap: 1px; font-size: 11px; color: rgba(255,255,255,.7); }
+  .gb-nums b { font-size: 15px; color: #fff; font-weight: 700; }
+  .gb-note { font-size: 12px; color: rgba(255,255,255,.75); }
+  .pl-qr:empty { display: none; }
+  .pl-qr { position: absolute; inset: 0; z-index: 5; display: grid; place-items: center; background: rgba(10, 11, 17, .62); backdrop-filter: blur(6px); }
+  .qr-card { display: flex; flex-direction: column; align-items: center; gap: 10px; padding: 26px 28px 22px; border-radius: 24px; background: #fff; color: #14161D; text-align: center;
+    box-shadow: 0 40px 80px -30px rgba(0,0,0,.8); }
+  .qr-card img { width: 300px; height: 300px; display: block; }
+  .qr-card b { font-size: 20px; font-weight: 700; letter-spacing: -.02em; }
+  .qr-card span { font-size: 13.5px; color: #535968; max-width: 30ch; }
   .pl-captions {
     position: absolute; left: 6%; right: 16%; top: 51%; bottom: 100px;
     display: flex; flex-direction: column; justify-content: safe center; gap: 18px; overflow: hidden;

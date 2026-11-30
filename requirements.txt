@@ -14,6 +14,7 @@ tzdata>=2024.1
 defusedxml>=0.7
 # Editing co-hosted calls into episodes (app/editing.py) and mixing voice-memo pods (app/mixer.py)
 numpy>=2.1
+segno>=1.6
 # Decoding the music library (self-contained wheels, no ffmpeg)
 miniaudio>=1.61
 # Only imported with STORAGE_BACKEND=gcp

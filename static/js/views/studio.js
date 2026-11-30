@@ -2,9 +2,10 @@
 // left, the 16:9 live player in the middle, call-ins / context / rundown on the right.
 import {
   callins, callinsKey, captions, captionsKey, captionTick, chapterBar, chapterBarKey, chapterLabel, chapters, chaptersKey,
-  contextKey, contextList, detourCue, hostChipsKey, hostOrbs, material, lineNews, liveBadge, liveBadgeKey, ownVoiceNote, showNotes,
-  transcriptTick,
+  contextKey, contextList, detourCue, glassBox, glassKey, hostChipsKey, hostOrbs, material, lineNews, liveBadge, liveBadgeKey,
+  ownVoiceNote, qrCard, showNotes, transcriptTick,
 } from "../components.js";
+import { glassOn, qrOn } from "../presenter.js";
 import { faceTick, stageHosts } from "../hosts.js";
 import { keys } from "../keys.js";
 import { bindDrop } from "../live/drop.js";
@@ -51,6 +52,8 @@ export function mountStudio(root, ctl) {
           <div class="pl-hosts" data-r="plhosts" aria-hidden="true"></div>
           <div class="pl-captions" data-r="captions" aria-label="Captions"></div>
           <div class="pl-fx" data-fx></div>
+          <div class="pl-glass" data-r="glass"></div>
+          <div class="pl-qr" data-r="qr"></div>
           <p class="sr-only" data-r="said" aria-live="polite"></p>
           <div class="pl-bottom">
             <div class="chapter-bar" data-r="chapters" aria-hidden="true"></div>
@@ -237,6 +240,11 @@ export function mountStudio(root, ctl) {
       r.set("chapterlabel", label, () => label);
       r.set("captions", `${captionsOn}|${captionsKey(s, ctl, pos)}`,
         () => (captionsOn ? captions(s, ctl, pos, { big: 40 }) : html`<p class="cap-status">Captions are off.</p>`));
+      // the producer's overlays: the glass box (Shift G) and the join QR (Shift Q)
+      const glass = s.producer && ctl.live && glassOn();
+      r.set("glass", glass ? glassKey(s, pos) : "off", () => (glass ? glassBox(s, pos) : ""));
+      const qr = s.producer && qrOn();
+      r.set("qr", qr ? "on" : "off", () => (qr ? qrCard(s) : ""));
       if (captionsOn) captionTick(r.el("captions"), s, pos, { calm: reduced() });
       const said = lineNews(s, pos);
       r.set("said", said.key, () => said.text);

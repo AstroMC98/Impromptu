@@ -98,6 +98,7 @@ class Gemini:
     _search_with_json = True
 
     def __init__(self, settings: Settings):
+        self.last_cache: tuple[int, int] = (0, 0)   # the last segment call: (cached, total) input tokens
         if not settings.gemini_api_key:
             raise RuntimeError("GEMINI_API_KEY is not set. Add it to .env and restart the server.")
         http_options = {"base_url": settings.gemini_base_url} if settings.gemini_base_url else None
@@ -250,9 +251,10 @@ class Gemini:
                         entry.name, entry.failed = "", True
             else:
                 usage = response.usage_metadata
-                log.info("segment: %d of %d input tokens from the cache",
-                         getattr(usage, "cached_content_token_count", None) or 0,
-                         getattr(usage, "prompt_token_count", None) or 0)
+                cached = getattr(usage, "cached_content_token_count", None) or 0
+                total = getattr(usage, "prompt_token_count", None) or 0
+                self.last_cache = (cached, total)
+                log.info("segment: %d of %d input tokens from the cache", cached, total)
                 return _parse_json(response.text)
         return await self._json_call(system=system, user=user, schema=schema, thinking=thinking, label="segment")
 

@@ -113,6 +113,7 @@ intro's, else a library pack that suits the pod) and the hosts' spoken welcome.
 from __future__ import annotations
 
 import asyncio
+import io
 import html
 import json
 import logging
@@ -2512,6 +2513,23 @@ async def get_show(show_id: str, request: Request) -> dict:
         "comments": [c for c in children["comments"] if c.get("status") != "removed"],
         "context": [{k: v for k, v in x.items() if k != "text_path"} for x in children["context"]],
     }
+
+
+@app.get("/api/shows/{show_id}/qr.svg")
+async def show_qr(show_id: str, request: Request) -> Response:
+    """A QR code for this pod's page, for the stage (Shift Q in the studio): whoever scans it
+    lands on the pod, signed in or not. The URL is the public one when it's configured."""
+    doc, _ = await _show_doc(show_id)
+    user = await require_user(request)
+    _owner(doc, user)
+    try:
+        import segno
+    except ImportError as exc:
+        raise HTTPException(status_code=503, detail="QR codes need the segno package.") from exc
+    base = (settings.public_url or str(request.base_url)).rstrip("/")
+    buf = io.BytesIO()          # a whole SVG document (with its namespace), so an <img> can show it
+    segno.make(f"{base}/show/{show_id}", error="m").save(buf, kind="svg", scale=10, border=1, dark="#14161D", light=None)
+    return Response(content=buf.getvalue(), media_type="image/svg+xml", headers={"Cache-Control": "no-store"})
 
 
 @app.patch("/api/shows/{show_id}")

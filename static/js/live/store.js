@@ -27,6 +27,7 @@ export class ShowStore {
     this.finalSeq = null;      // the sign-off segment, once announced
     this.endAt = null;         // where the audio ends, once the show has
     this.nextUp = [];          // what the hosts offered to cover next time (the sign-off)
+    this.pipe = null;          // the glass box: voicing/writing segments and the measured numbers
     this.comments = new Map();
     this.context = new Map();
     this.styles = new Map();     // style rev -> { accent, label, vibe }
@@ -168,6 +169,7 @@ export class ShowStore {
         break;
       case "tick":
         this.listeners = e.listeners;
+        if (e.pipe) this.pipe = e.pipe;        // the segment loop as it stands: the producer's tick only
         this.joined = Array.isArray(e.joined) ? e.joined : [];   // who just joined, by name: the producer's tick only
         this._clock(e);
         this._changed(e);

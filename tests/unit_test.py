@@ -3943,6 +3943,25 @@ def _():
     assert r._play_close() is False                              # said once
 
 
+@check("the glass box: the runner says which segment is voiced and written, what's in front of the writer, and its numbers")
+def _():
+    r = _runner()
+    p = r.pipe()
+    assert p["voicing"] is None and p["writing"] is None and p["queued"] == 0 and p["cache"] == [0, 0]
+    assert p["write_s"] == 8.0 and p["speech_lag_s"] == 3.0 and p["ahead_s"] == 0.0 and p["rewrites"] == 0
+    d = _voiced(r, ["one"], 1)
+    r._voicing = d
+    r.add_comment("Jo", "hi", "guest")
+    r.interrupt("deeper", "", 0)
+    r.rewrites_total = 2
+
+    class G:
+        last_cache = (3515, 4636)
+    r.gemini = G()
+    p = r.pipe()
+    assert p["voicing"] == 1 and p["queued"] == 1 and p["note"] == "deeper" and p["cache"] == [3515, 4636] and p["rewrites"] == 2
+
+
 @check("the plan's close is voiced ahead of time, in its host's voice, and nothing else is")
 async def _():
     from app.models import Reaction

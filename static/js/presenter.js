@@ -7,6 +7,8 @@ import { applyHouse, setWorld } from "./theme.js";
 import { store, toast } from "./util.js";
 
 const KEY = "gp_presenter";
+const GLASS = "gp_glass";     // the glass box: the segment loop shown live on the stage (the producer)
+const QR = "gp_qr";           // a join QR over the stage
 
 export function presenterOn() {
   return store.get(KEY, false) === true;
@@ -24,6 +26,27 @@ export function togglePresenter() {
   const on = !presenterOn();
   setPresenter(on);
   toast(on ? "Presenter mode on. Shift P turns it off." : "Presenter mode off.");
+  return on;
+}
+
+export function glassOn() { return store.get(GLASS, false) === true; }
+export function qrOn() { return store.get(QR, false) === true; }
+
+/** Shift G: the segment loop, live, over the stage. Only the pod's creator gets the numbers. */
+export function toggleGlass() {
+  const on = !glassOn();
+  store.set(GLASS, on);
+  dispatchEvent(new CustomEvent("glass", { detail: { on } }));
+  toast(on ? "Glass box on: the segment loop, live. Shift G hides it." : "Glass box off.");
+  return on;
+}
+
+/** Shift Q: a QR of this pod's page over the stage, for the room to scan. */
+export function toggleQr() {
+  const on = !qrOn();
+  store.set(QR, on);
+  dispatchEvent(new CustomEvent("qr", { detail: { on } }));
+  if (!on) toast("QR hidden.");
   return on;
 }
 
