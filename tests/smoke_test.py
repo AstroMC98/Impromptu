@@ -615,6 +615,31 @@ async def scenario(checks: dict) -> None:
             r_talk.status_code == 200 and "serpent" in r_talk.json()["text"] and r_bob.status_code == 403)
         await host.send({"type": "end", "mode": "now"})
         await host.until(lambda: host.of("saved") or host.of("ended"), what="interrupted pod ends")
+        # continue from here: the next episode starts from the same setup, told what was covered
+        for _ in range(60):                                       # until the room has saved the pod
+            ended_view = (await alice_c.get(f"/api/shows/{pod['id']}")).json()
+            if not ended_view["live"]:
+                break
+            await asyncio.sleep(0.25)
+        ended_doc = ended_view["show"]
+        await alice_c.post(f"/api/admin/users/{alice['uid']}/credits", json={"amount": 50, "note": "next episode"})
+        r_bob = await bob_c.post(f"/api/shows/{pod['id']}/continue", json={"topic": "x"})
+        r_cont = await alice_c.post(f"/api/shows/{pod['id']}/continue", json={"topic": "the serpent's side of it"})
+        nxt = (await alice_c.get(f"/api/shows/{r_cont.json()['id']}")).json() if r_cont.status_code == 200 else {"show": {}}
+        names = lambda d: [h["name"] for h in d.get("hosts", [])]  # noqa: E731
+        # (this pod was ended with "end now": a quick goodbye makes no offer, so the topic is typed)
+        checks["continue from here: the next episode carries the setup, for the creator only"] = (
+            not ended_view["live"] and r_cont.status_code == 200 and r_bob.status_code == 403
+            and ended_doc.get("next_up") == []
+            and (nxt["show"].get("continued_from") or {}).get("id") == pod["id"]
+            and names(nxt["show"]) == names(ended_doc) and nxt["show"].get("minutes") == ended_doc["minutes"]
+            and nxt.get("live") is True)
+        # a pod that signed off properly keeps what the hosts offered to cover next time
+        offer = idle_doc.get("show", {}).get("next_up") or []
+        checks["continue from here: a signed-off pod keeps the hosts' offer for next time"] = (
+            len(offer) == 2 and offer[0].startswith("NEXT:"))
+        if r_cont.status_code == 200:
+            await alice_c.delete(f"/api/shows/{r_cont.json()['id']}")
         for lst in (host, fan):
             await lst.close()
     finally:

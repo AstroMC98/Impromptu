@@ -115,6 +115,10 @@ accounts at once in different browsers. Grant yourself credits on the **Admin** 
   (the server logs how many input tokens came from the cache).
 - **Restyle** (creator): switch the vibe mid-show; the hosts switch within a couple of
   lines and the whole screen re-tints.
+- **Continue from here** (creator): the sign-off offers what the show could cover next time;
+  when it ends, one tap starts the next episode with the same hosts, style, source and
+  length, from the hosts' offer or a topic you type. The hosts open with a callback to
+  last time, not a recap.
 - **Talk to the hosts** (creator): hold to talk or type, and the hosts take it like a
   note from the booth: nothing stops, they finish the thought they're on and turn toward
   it in the next segment (rewritten on the fly, like a call-in). **Go deeper** gives the

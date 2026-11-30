@@ -90,6 +90,7 @@ export const api = {
   shareShow: (showId, visibility, shared_with = []) =>
     call("PATCH", `/api/shows/${id(showId)}`, { json: { visibility, shared_with } }),
   startDraft: (showId) => call("POST", `/api/shows/${id(showId)}/start`),
+  continueShow: (showId, body) => call("POST", `/api/shows/${id(showId)}/continue`, { json: body }),   // the next episode
   deleteShow: (showId) => call("DELETE", `/api/shows/${id(showId)}`),
   addContext: (showId, form) => call("POST", `/api/shows/${id(showId)}/context`, { form }),
   transcribe: (showId, blob) => {

@@ -286,6 +286,10 @@ class ShowRoom:
             seg["samples"] = None
             self.segments[seg["seq"]] = seg
             self.persist.segment(seg)
+            if seg.get("final") and seg.get("next_up"):
+                # what the hosts offered to cover next time, for "continue from here"
+                self.doc["next_up"] = list(seg["next_up"])
+                self.persist.show(next_up=self.doc["next_up"])
         elif kind == "line":
             # Where a line starts in its segment's audio (saved with the segment at its end).
             seg = self.segments.get(event["seq"])
@@ -805,6 +809,8 @@ class ShowRoom:
             "minutes": d.get("minutes"),
             "language": d.get("language"),
             "hosts": d.get("hosts", []),
+            "next_up": d.get("next_up", []),
+            "continued_from": d.get("continued_from"),
             "sources": d.get("source", {}).get("names", []),
             "created_at": d.get("created_at"),
             "owner_uid": d.get("owner_uid"),

@@ -127,6 +127,11 @@ class ShowRequest(BaseModel):
 Visibility = Literal["private", "connections", "public"]
 
 
+class ContinueShow(BaseModel):
+    """The next episode of a pod, from where it left off (POST /api/shows/{id}/continue)."""
+    topic: str = Field(default="", max_length=300)   # what it should get into; empty: the hosts' first offer
+
+
 class NewShow(BaseModel):
     request: ShowRequest
     live: bool = True        # False saves a draft to start later
@@ -412,6 +417,9 @@ class SegmentDraft(BaseModel):
     declined_comment_ids: list[int] = []
     research_requests: list[ResearchRequest] = []
     beat_complete: bool = False
+    # On the final segment: what the hosts offered to cover next time, as short topics. The
+    # show keeps them, and "continue from here" offers them for the next episode.
+    next_up: list[str] = []
 
 
 # ---- What a voice memo becomes (see memo.py) ----------------------------------

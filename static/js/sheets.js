@@ -392,6 +392,8 @@ export function openMoreSheet(ctl) {
       ${briefing ? "" : html`
       <a class="menu-item" href="/show/${ctl.id}/stats" data-link>${icon("people", 20)}Stats <span class="faint">who listened, when they left</span></a>
       <button type="button" class="menu-item" data-organize>${icon("bars", 20)}Albums and tags</button>`}
+      ${!live && (!s.show.kind || s.show.kind === "pod") && s.ended !== "error" ? html`
+      <button type="button" class="menu-item" data-continue>${icon("plus", 20)}Continue from here <span class="faint">the next episode, same hosts and source</span></button>` : ""}
       <a class="menu-item" href="/new" data-link>${icon("plus", 20)}Start a new pod</a>
       <button type="button" class="menu-item danger" data-delete-pod>${icon("trash", 20)}Delete pod${live ? html` <span class="faint">stops it now</span>` : ""}</button>` : ""}
     ${!s.producer && s.creator ? html`
@@ -407,6 +409,10 @@ export function openMoreSheet(ctl) {
     } else if (e.target.closest("[data-note]")) {
       sheet.close();
       openNoteSheet(ctl);
+      return;
+    } else if (e.target.closest("[data-continue]")) {
+      sheet.close();
+      openContinueSheet(ctl);
       return;
     } else if (e.target.closest("[data-share]")) {
       sheet.close();
@@ -665,6 +671,51 @@ export function openInterruptSheet(ctl) {
   for (const ev of ["pointerup", "pointerleave", "pointercancel"]) talk.addEventListener(ev, finish);
   talk.addEventListener("keydown", (e) => { if ((e.key === " " || e.key === "Enter") && !e.repeat) begin(e); });
   talk.addEventListener("keyup", (e) => { if (e.key === " " || e.key === "Enter") finish(); });
+}
+
+// ---- Continue from here (the creator, once the show has ended) ------------------------------
+
+/** The next episode: the same hosts, style, source and length, picking up where this one left
+ *  off. The hosts' offer from the sign-off comes as chips; a typed topic wins over them. */
+export function openContinueSheet(ctl) {
+  const s = ctl.store;
+  const offered = s.nextUp || [];
+  const div = document.createElement("div");
+  div.className = "continue";
+  setHtml(div, html`
+    <p class="muted small">A new episode with the same hosts, style, source and length, picking up where this one left off. The hosts open with a callback, not a recap.</p>
+    ${offered.length ? html`<p class="small">The hosts offered:</p>
+      <div class="int-actions">${offered.map((t) => html`<button type="button" class="btn chip-btn" data-topic="${t}">${t}</button>`)}</div>` : ""}
+    <form class="col gap-s" data-go>
+      <label class="sr-only" for="cont-topic">What the next episode is about</label>
+      <input id="cont-topic" class="field" maxlength="300" placeholder="${offered.length ? "Or something else" : "What should the next episode get into?"}" autocomplete="off">
+      <button class="btn white" type="submit">${icon("plus", 18)}Start the next episode</button>
+    </form>
+    <p class="error" role="alert" data-error></p>`);
+  const sheet = openSheet({ title: "Continue from here", body: div });
+  const input = div.querySelector("#cont-topic");
+  const error = (msg) => { div.querySelector("[data-error]").textContent = msg || ""; };
+  div.addEventListener("click", (e) => {
+    const b = e.target.closest("[data-topic]");
+    if (!b) return;
+    input.value = b.dataset.topic;
+    div.querySelectorAll("[data-topic]").forEach((x) => x.classList.toggle("on", x === b));
+  });
+  div.querySelector("[data-go]").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const btn = e.target.querySelector("button[type=submit]");
+    btn.disabled = true;
+    error("");
+    try {
+      const res = await api.continueShow(ctl.id, { topic: input.value.trim() });
+      sheet.close();
+      toast("The next episode is starting.");
+      navigate(`/show/${res.id}`);
+    } catch (err) {
+      error(err.message);
+      btn.disabled = false;
+    }
+  });
 }
 
 export function downloadTranscript(ctl) {

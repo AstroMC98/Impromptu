@@ -26,6 +26,7 @@ export class ShowStore {
     this.chapterStarts = new Map();
     this.finalSeq = null;      // the sign-off segment, once announced
     this.endAt = null;         // where the audio ends, once the show has
+    this.nextUp = [];          // what the hosts offered to cover next time (the sign-off)
     this.comments = new Map();
     this.context = new Map();
     this.styles = new Map();     // style rev -> { accent, label, vibe }
@@ -69,6 +70,7 @@ export class ShowStore {
     if (s.share_url) this.shareUrl = s.share_url;
     this.rate = s.rate || this.rate;
     this.show = s.show;
+    this.nextUp = s.show?.next_up || [];
     this.plan = s.plan;
     this.segments = [];
     this.segBySeq.clear();
@@ -96,6 +98,7 @@ export class ShowStore {
     this.role = data.role;
     this.shareUrl = data.share_url;
     this.show = data.show;
+    this.nextUp = data.show.next_up || [];
     const beats = data.show.beats || [];
     this.plan = { title: data.show.title, tagline: data.show.tagline, about: data.show.about,
                   hosts: data.show.hosts, beats, accent: data.show.accent };
@@ -125,7 +128,10 @@ export class ShowStore {
         break;
       case "segment":
         this._addSegment({ ...e, samples: null });
-        if (e.final) this.finalSeq = e.seq;          // the sign-off: the show's end is in sight
+        if (e.final) {                                // the sign-off: the show's end is in sight
+          this.finalSeq = e.seq;
+          if (e.next_up) this.nextUp = e.next_up;
+        }
         break;
       case "line": {   // where a line starts in its segment's audio (each line is voiced on its own)
         const seg = this.segBySeq.get(e.seq);

@@ -3,8 +3,8 @@
 import { html } from "../html.js";
 import { icon } from "../icons.js";
 import {
-  downloadTranscript, openContextSheet, openHostsSheet, openInterruptSheet, openMoreSheet, openRestyleSheet,
-  openShareSheet,
+  downloadTranscript, openContextSheet, openContinueSheet, openHostsSheet, openInterruptSheet, openMoreSheet,
+  openRestyleSheet, openShareSheet,
 } from "../sheets.js";
 import { ring } from "../ring.js";
 import { navigate } from "../router.js";
@@ -26,6 +26,7 @@ export function showActions(ctl, extra = {}) {
     restyle: () => (ctl.store.state === "ending" || ctl.store.ended
       ? toast("The show is wrapping up, so the style stays as it is.") : openRestyleSheet(ctl)),
     interrupt: () => openInterruptSheet(ctl),
+    continue: () => openContinueSheet(ctl),
     share: () => openShareSheet(ctl),
     hosts: () => openHostsSheet(ctl),
     more: () => openMoreSheet(ctl),

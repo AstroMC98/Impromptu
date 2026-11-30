@@ -939,6 +939,8 @@ class ShowRunner:
             "used_context": draft.used_context,
             "branch": draft.branch,
             "interrupt": draft.interrupt,
+            # the sign-off: what the hosts offered to cover next time ("continue from here")
+            **({"next_up": [t.strip() for t in draft.segment.next_up if t.strip()][:3]} if draft.final else {}),
         })
 
     async def _collect_speech(self, line: Line | list[Line], voice: list[Host], first_wait: float) -> bytes:

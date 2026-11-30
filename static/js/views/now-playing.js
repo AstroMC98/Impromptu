@@ -3,8 +3,8 @@
 // live view, or the whole page for a replay.
 import { coverUrl } from "../cover.js";
 import {
-  callins, callinsKey, chapterBar, chapterBarKey, chapters, chaptersKey, contextKey, contextList, showNotes, statusText,
-  ownVoiceNote, talking,
+  callins, callinsKey, chapterBar, chapterBarKey, chapters, chaptersKey, contextKey, contextList, endCardFor, showNotes,
+  statusText, ownVoiceNote, talking,
 } from "../components.js";
 import { html, renderSpoken, setHtml } from "../html.js";
 import { icon } from "../icons.js";
@@ -133,7 +133,8 @@ export function mountNowPlaying(host, ctl, { page = false, onClose } = {}) {
       r.set("talking", talk, () => talk ? html`<span class="talking-ic">${icon("bars", 16, 3)}</span>${talk}` : "");
       const at = s.lineAt(pos);
       const status = statusText(s, ctl, pos);
-      r.set("transcript", `${s.version}|${at ? at.seg.seq + ":" + at.idx : "-"}|${status}`, () => transcript(s, pos, status));
+      r.set("transcript", `${s.version}|${at ? at.seg.seq + ":" + at.idx : "-"}|${status}|${(s.nextUp || []).length}`,
+        () => transcript(s, pos, status));
       r.set("callins", callinsKey(s, pos), () => callins(s, pos, { limit: 6, producer: s.producer && ctl.live }));
       r.set("context", contextKey(s, pos), () => contextList(s, pos));
       r.set("chaptercards", chaptersKey(s, pos), () => chapters(s, pos));
@@ -156,7 +157,7 @@ export function mountNowPlaying(host, ctl, { page = false, onClose } = {}) {
 
 function transcript(s, pos, status) {
   const lines = s.heardLines(pos, 3);
-  if (!lines.length) return html`<p class="np-status">${status || "Starting…"}</p>`;
+  if (!lines.length) return endCardFor(s, status) || html`<p class="np-status">${status || "Starting…"}</p>`;
   const last = lines[lines.length - 1];
   return html`
     ${lines.map((l) => {
@@ -169,5 +170,5 @@ function transcript(s, pos, status) {
           <p>${renderSpoken(l.line.text, s.hostIndex(l.line.speaker) ? 0 : 1)}</p>
         </div>`;
     })}
-    ${status ? html`<p class="np-status">${status}</p>` : ""}`;
+    ${endCardFor(s, status) || (status ? html`<p class="np-status">${status}</p>` : "")}`;
 }

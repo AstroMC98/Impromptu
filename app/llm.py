@@ -293,7 +293,7 @@ class Gemini:
         user = prompts.writer_input(ctx, plan, req.stance, req.cite)
         # two hosts trade turns of a few words, and each is a line: room for those
         schema = prompts.segment_schema(names, max_lines=ctx.lines_wanted + (8 if len(names) > 1 else 3),
-                                        research=ctx.research_on)
+                                        research=ctx.research_on, final=ctx.must_end and not ctx.fast_close)
 
         last_error: Exception | None = None
         for attempt in range(2):

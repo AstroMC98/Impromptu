@@ -198,9 +198,41 @@ def hard_rules(rules: list[str]) -> str:
 
 
 def _direction(req: ShowRequest) -> str:
-    """The EPISODE DIRECTION block, or nothing (every live show)."""
+    """The EPISODE DIRECTION block, or nothing (most live shows; a memo pod's, or a pod that
+    continues an earlier one, has one)."""
     text = req.direction.strip()
     return f"\nEPISODE DIRECTION:\n{text}\n" if text else ""
+
+
+FOLLOW_ON_CHARS = 3_900     # within ShowRequest.direction's limit
+
+
+def follow_on_brief(prev: dict, closing: list[dict], topic: str) -> str:
+    """The EPISODE DIRECTION for a pod that picks up where an earlier one left off ("continue
+    from here"): what that episode was and covered, how it signed off, what the hosts offered
+    to cover next, and what the listener chose. `prev` is the earlier pod's document and
+    `closing` its last segment's lines."""
+    beats = ", ".join(f'"{b.get("title", "")}"' for b in (prev.get("beats") or []) if b.get("title"))
+    said = "\n".join(f'{ln.get("speaker", "")}: {ln.get("text", "")}' for ln in closing[-6:] if ln.get("text"))
+    offered = "; ".join(t for t in (prev.get("next_up") or []) if t)
+    topic = " ".join(topic.split())
+    head = f'THIS EPISODE PICKS UP WHERE THE LAST ONE LEFT OFF. The last episode was "{prev.get("title", "")}"'
+    parts = [head + (f' ({prev["tagline"]})' if prev.get("tagline") else "") + "."]
+    if beats:
+        parts.append(f"It covered: {beats}.")
+    if said:
+        parts.append("It signed off with:\n" + said)
+    if offered:
+        parts.append(f"The hosts offered to cover next: {offered}.")
+    if topic:
+        parts.append(f'The listener chose: "{topic}". That is this episode\'s subject.')
+    else:
+        parts.append("Nothing was chosen: take the first thing the hosts offered, or where their question "
+                     "for next time pointed.")
+    parts.append("Plan this as the next episode: a new hook, then one line of callback to last time (no recap "
+                 "of it), then new ground. Don't repeat what was covered. Where the SOURCE is thin on the "
+                 "subject, the hosts say so and speak from what they know.")
+    return "\n".join(parts)[:FOLLOW_ON_CHARS]
 
 
 WRITER_RESEARCH = """\
@@ -709,8 +741,11 @@ def _writer_input(ctx: SegmentContext, plan: ShowPlan) -> str:
             "line). Before that close, in these lines, in this order: a host looks back over the "
             f"episode in one sentence (what it covered: {covered}), said as a person would, not a list; "
             "one host says in one sentence the one thing to remember from it; and a host leaves the "
-            "listeners one question to chew on or write in about next time. Thank the listeners once. "
-            "Nothing is said after the close. Set beat_complete to true."
+            "listeners one question to chew on or write in about next time. Make that question an offer "
+            "too: in the same breath, name one or two things the show could get into next time (ground in "
+            "the SOURCE this episode didn't reach, or where the question leads), and put two or three of "
+            "those in next_up as short topics. Thank the listeners once. Nothing is said after the close. "
+            "Set beat_complete to true."
             + (" Answer the promised call-ins below before signing off." if ctx.promised else "")
         )
     elif ctx.beat_index + 1 < total:
@@ -1052,9 +1087,14 @@ def memo_research_schema() -> dict:
     }
 
 
-def segment_schema(host_names: list[str], max_lines: int, research: bool = False) -> dict:
+def segment_schema(host_names: list[str], max_lines: int, research: bool = False, final: bool = False) -> dict:
     schema = _segment_schema(host_names, max_lines)
     props = schema["properties"]
+    if final:
+        props["next_up"] = {
+            "type": "array", "maxItems": 3, "items": {"type": "string"},
+            "description": "Two or three things the show could cover next time: each a topic under 12 words, "
+                           "in the show's language, as the hosts offered them."}
     props["deferred_comment_ids"] = {
         "type": "array", "items": {"type": "integer"},
         "description": "Call-ins acknowledged on air but answered later (they come back to you)."}

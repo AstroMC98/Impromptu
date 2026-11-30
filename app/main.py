@@ -50,6 +50,8 @@ GET|POST /api/subscriptions  DELETE /api/subscriptions/{kind}/{id}   creators an
 GET    /api/feed   POST /api/feed/seen   pods from your subscriptions; "new" since you last looked
 GET    /api/me/stats                     your pods' listening at a glance, subscriber counts
 POST   /api/shows/{id}/start             owner: take a draft live (charges credits)
+POST   /api/shows/{id}/continue {topic?}  owner: the next episode, from where this one left off
+                                         (same setup; the hosts' offer or your topic; charges credits)
 DELETE /api/shows/{id}                   owner or admin
 POST   /api/shows/{id}/context           signed-in listeners: text|file|link|photo (+ optional call-in)
 GET    /api/shows/{id}/audio             the MP3 (so far, while live); ?raw=1 owner: a co-hosted
@@ -161,8 +163,9 @@ from .limits import (
 )
 from .llm import Gemini
 from .mixer import intro_sting, outro_tail
+from .prompts import follow_on_brief
 from .models import (
-    NOTES_CHARS, AlbumIn, CallSetupIn, CohostNotes, ContextItem, HostRequest, MemoOptions, MemoSetupIn, VoiceAdjustIn, VoiceDesignIn, NewCohost, NewShow, Organize,
+    NOTES_CHARS, AlbumIn, CallSetupIn, CohostNotes, ContextItem, HostRequest, MemoOptions, MemoSetupIn, VoiceAdjustIn, VoiceDesignIn, NewCohost, ContinueShow, NewShow, Organize,
     PersonaIn, ProduceMemo,
     RulebookIn, SetupIn, ShareSettings, ShowIntroIn, ShowRequest, StyleIn,
 )
@@ -446,6 +449,8 @@ def _public_doc(doc: dict) -> dict:
         "language": doc.get("language"),
         "hosts": doc.get("hosts", []),
         "beats": doc.get("beats", []),
+        "next_up": doc.get("next_up", []),
+        "continued_from": doc.get("continued_from"),
         "sources": doc.get("source", {}).get("names", []),
         "created_at": doc.get("created_at"),
         "duration_s": doc.get("duration_s", 0),
@@ -2254,6 +2259,14 @@ async def create_show(body: NewShow, request: Request) -> dict:
     req = body.request.model_copy(update={"mode": "live", "direction": "", "show_name": intro["show_name"],
                                           "intro_line": intro["intro_line"], "intro_style": intro["opening"],
                                           "creator": creator})
+    return await _new_show(user, body, req, intro)
+
+
+async def _new_show(user: User, body: NewShow, req: ShowRequest, intro: dict, *, enrich: bool = True,
+                    extra: dict | None = None) -> dict:
+    """Make the pod `body` asks for, with the request as the server settled it: check and
+    charge the credits, store the document and the source, and start the room (a live pod).
+    `extra` adds fields to the document (a continued pod's `continued_from`)."""
     cost = _cost(req.minutes, req.research)
     if user.credits < cost:
         raise _broke((
@@ -2261,7 +2274,7 @@ async def create_show(body: NewShow, request: Request) -> dict:
             "Listening, calling in and connecting are free."
         ))
     source = req.source[: settings.max_source_chars]
-    if settings.memory_on:
+    if settings.memory_on and enrich:    # a continued pod's hosts already carry their notebooks
         req = req.model_copy(update={"hosts": await _with_notebooks(user.uid, req.hosts, f"{source[:4000]}\n{req.style}")})
         req = req.model_copy(update={"hosts": await _with_audience(user.uid, req.hosts)})
     model = _check_capacity() if body.live else None
@@ -2304,6 +2317,7 @@ async def create_show(body: NewShow, request: Request) -> dict:
         "audio": None,
         "counts": {},
         "intro": intro,
+        **(extra or {}),
     }
     theme = tail = b""
     if model is not None:
@@ -2846,6 +2860,42 @@ async def start_draft(show_id: str, request: Request) -> dict:
     await store.update_show(show_id, fields)
     _start_room(doc, req, source, model, intro=theme, outro=tail)
     return {"id": show_id}
+
+
+@app.post("/api/shows/{show_id}/continue")
+async def continue_show(show_id: str, body: ContinueShow, request: Request) -> dict:
+    """Owner: the next episode, from where this one left off. The same source, hosts, style,
+    length and settings (the stored request, private parts included), with the planner told
+    what the last episode covered, how it signed off, what the hosts offered to cover next
+    and what the listener chose. A new pod: it charges credits like any other."""
+    _require_origin(request)
+    user = await require_user(request)
+    doc, room = await _show_doc(show_id)
+    _owner(doc, user)
+    if doc.get("kind") or not doc.get("request"):
+        raise HTTPException(status_code=422, detail="Only a regular pod can be continued.")
+    if (room is not None and not room.finalized.is_set()) or doc.get("status") not in {"finished", "failed", "interrupted"}:
+        raise HTTPException(status_code=409, detail="Wait for this pod to end, then continue it.")
+    source = await store.get_text(show_id, "source.txt") or ""
+    try:
+        prev = ShowRequest(source=source, **doc["request"])
+    except ValidationError as exc:
+        raise HTTPException(status_code=422, detail="This pod can't be continued: its source is missing.") from exc
+    await _check_hosts(user.uid, prev.hosts, lenient=True)
+    intro = await _intro_for(user, True)
+    creator = await voices_mod.creator_for(store, user.uid, memo_mod.credit_name("", user.name),
+                                           ["welcome"] if intro.get("own_welcome") else [])
+    children = await store.load_children(show_id)
+    closing = (children["segments"] or [{}])[-1].get("lines", [])
+    req = prev.model_copy(update={
+        "mode": "live", "direction": follow_on_brief(doc, closing, body.topic), "show_name": intro["show_name"],
+        "intro_line": intro["intro_line"], "intro_style": intro["opening"], "creator": creator,
+    })
+    new = NewShow(request=req, live=True, visibility=doc.get("visibility") or "private",
+                  shared_with=list(doc.get("shared_with") or []), template=doc.get("template"),
+                  album_ids=list(doc.get("album_ids") or []), tags=list(doc.get("tags") or []))
+    return await _new_show(user, new, req, intro, enrich=False,
+                           extra={"continued_from": {"id": show_id, "title": doc.get("title", "")}})
 
 
 @app.delete("/api/shows/{show_id}")

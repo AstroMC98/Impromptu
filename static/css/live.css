@@ -60,6 +60,11 @@
   @keyframes cap-in { from { opacity: 0; transform: translateY(14px); } }
   .cap-status { font-size: 15px; color: var(--fg-2); font-style: italic; }
   .cap-status.small { font-size: 14px; }
+  /* the end of the show, for its creator: the hosts' offer for next time and the way on */
+  .end-card { display: flex; flex-direction: column; align-items: center; gap: 10px; text-align: center; padding-top: 6px; }
+  .end-card .end-lead { font-size: 14px; color: var(--fg-2); max-width: 46ch; margin: 0; }
+  .continue { display: flex; flex-direction: column; gap: 14px; }
+  .continue .chip-btn.on { box-shadow: inset 0 0 0 2px currentColor; }
   .cue { color: var(--fg-3); font-weight: 500; font-style: italic; font-size: .66em; }
   .aside { font-size: .7em; font-weight: 650; padding: 1px 6px; border-radius: 6px; background: var(--surface-2); color: var(--fg-2); white-space: nowrap; }
   @media (max-height: 700px) {

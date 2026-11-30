@@ -53,6 +53,8 @@ export function material() {
 // The hosts' states and shapes live in hosts.js (re-exported here so callers keep working).
 export { hostState, orb, hostChips, hostOrbs, hostChipsKey, stageHosts } from "./hosts.js";
 
+const END_TEXT = "That's the show. Thanks for listening.";
+
 /** The status line shown when there's no caption to show, or under the captions. */
 export function statusText(store, ctl, pos) {
   if (store.ended === "error" && (!ctl.live || ctl.atAudioEdge(pos))) return "The pod hit a problem and stopped.";
@@ -62,16 +64,34 @@ export function statusText(store, ctl, pos) {
     return "Writing the cold open…";
   }
   if (!ctl.play.started) return "";
-  if (ctl.play.paused) return ctl.live ? "Paused. You'll pick up where you left off." : "Paused";
   const endOfShow = store.ended && (ctl.live
     ? pos >= ctl.timeline.end - 0.2 * store.rate
     : pos >= (store.clock.audio_end || 0) - 0.3 * store.rate);
-  if (endOfShow || ctl.play.ended) return "That's the show. Thanks for listening.";
+  if (endOfShow || ctl.play.ended) return END_TEXT;     // the player pauses here: the show is over, not paused
+  if (ctl.play.paused) return ctl.live ? "Paused. You'll pick up where you left off." : "Paused";
   if (store.inIntro(pos)) return "Theme music";
   if (ctl.play.buffering || ctl.atAudioEdge(pos)) {
     return store.state === "holding" ? "Waiting for listeners…" : "The hosts are writing what comes next.";
   }
   return "";
+}
+
+/** Whether the creator can pick the show up again from here: a regular pod that ended whole. */
+const canContinue = (store) => Boolean(store.producer) && (!store.show.kind || store.show.kind === "pod") && store.ended !== "error";
+
+/** The end card in place of the status line, when the status is the end of the show and the
+ *  viewer is the creator; else null. */
+export const endCardFor = (store, status) => (status === END_TEXT && canContinue(store) ? endCard(store) : null);
+
+/** The end of the show, for its creator: the hosts' offer for next time, and the way on. */
+export function endCard(store) {
+  const next = store.nextUp || [];
+  return html`<div class="end-card">
+    <p class="cap-status">${END_TEXT}</p>
+    <p class="end-lead">${next.length ? `Next time, the hosts offered: ${next.join(" · ")}`
+      : "Pick it up from here: the same hosts, style and source, a new episode."}</p>
+    <button type="button" class="btn white" data-action="continue">${icon("plus", 18)}Continue from here</button>
+  </div>`;
 }
 
 const CHUNK_CHARS = 110;
@@ -110,6 +130,7 @@ export function captions(store, ctl, pos, { big = 30 } = {}) {
   if (!at) {
     if (!store.segments.length && ctl.live && !store.ended) return greenRoom(store, pos, status);
     if (store.inIntro(pos)) return introCard(store);
+    if (status === END_TEXT && canContinue(store)) return endCard(store);
     return html`<p class="cap-status">${status || "Starting…"}</p>`;
   }
   const lines = store.heardLines(pos, 2);
@@ -144,7 +165,7 @@ export function captions(store, ctl, pos, { big = 30 } = {}) {
       </span>
       <p>${renderSpoken(piece.text, curHost ? 0 : 1)}</p>
     </div>
-    ${status ? html`<p class="cap-status small">${status}</p>` : ""}`;
+    ${status === END_TEXT && canContinue(store) ? endCard(store) : status ? html`<p class="cap-status small">${status}</p>` : ""}`;
 }
 
 // ---- detours: where the hosts turned toward the producer's note ------------------------------
@@ -337,7 +358,7 @@ export function captionsKey(store, ctl, pos) {
   // Keyed by the line being heard, not by the store's version: segments arriving behind the
   // playhead (every few seconds on a live pod, paused or not) must not redraw the words.
   const line = at ? `${at.seg.seq}:${at.idx}:${piece}|${store.callinFor(at.seg, at.idx)?.id ?? ""}` : `-|${store.segments.length}`;
-  return `${line}|${statusText(store, ctl, pos)}`;
+  return `${line}|${statusText(store, ctl, pos)}|${(store.nextUp || []).length}`;
 }
 
 /** Detours heard by pos, as runs: the segments that follow one note sit back to

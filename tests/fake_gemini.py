@@ -425,6 +425,7 @@ async def interactions(req: Request):
         "lines": lines, "addressed_comment_ids": addressed, "declined_comment_ids": declined,
         "deferred_comment_ids": deferred, "research_requests": lookups,
         "used_context_ids": used, "beat_complete": n % BEAT_EVERY == 0 or final,
+        **({"next_up": ["NEXT: the serpent's side of it", "NEXT: life after the garden"]} if final else {}),
     }))
 
 

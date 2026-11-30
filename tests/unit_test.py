@@ -3965,6 +3965,55 @@ async def _():
     assert r._play_close() is True                              # and it is what plays if the show has to stop
 
 
+@check("continue from here: the sign-off offers what's next, the final segment carries it, and the next episode's brief says what was covered and chosen")
+def _():
+    r = _runner()
+    d = _draft(r, segment=SegmentDraft(lines=[Line(speaker="A", text="hi")], next_up=["x"]))
+    r._commit(d)
+    r._announce(d)
+    assert "next_up" not in r.room.events[-1]                     # only the sign-off carries the offer
+    r.beat, r.end_requested = 3, True
+    ctx = r._context()[0]
+    text = prompts.writer_input(ctx, r.plan)
+    assert "next_up" in text and "next time" in text
+    assert "next_up" in prompts.segment_schema(["A"], 8, final=True)["properties"]
+    assert "next_up" not in prompts.segment_schema(["A"], 8)["properties"]
+    d = _draft(r, segment=SegmentDraft(lines=[Line(speaker="A", text="bye")], beat_complete=True, next_up=[" the flood ", "", "a", "b", "c"]))
+    assert r._commit(d) is True
+    r._announce(d)
+    assert r.room.events[-1]["final"] and r.room.events[-1]["next_up"] == ["the flood", "a", "b"]
+    prev = {"title": "T1", "tagline": "tag", "beats": [{"title": "b0"}, {"title": "b1"}], "next_up": ["the flood", "the tower"]}
+    closing = [{"speaker": "A", "text": f"line {i}"} for i in range(9)]
+    brief = prompts.follow_on_brief(prev, closing, "the tower,  please")
+    assert "PICKS UP WHERE THE LAST ONE LEFT OFF" in brief and '"b0", "b1"' in brief and "the flood; the tower" in brief
+    assert 'The listener chose: "the tower, please"' in brief and "line 3" in brief and "line 2" not in brief   # the last six lines
+    assert "take the first thing the hosts offered" in prompts.follow_on_brief(prev, [], "  ")
+    assert len(prompts.follow_on_brief({"title": "x" * 5000}, closing, "y")) <= prompts.FOLLOW_ON_CHARS
+    req = ShowRequest(source="s", style="calm", hosts=[{"name": "A"}], direction=brief)
+    assert "EPISODE DIRECTION" in prompts._direction(req) and brief in prompts._direction(req)
+
+
+@check("continue from here: the room keeps the hosts' offer from the final segment, and shows it with the pod")
+async def _():
+    from app.room import ShowRoom
+
+    class Quiet:
+        async def plan_show(self, *args):
+            await asyncio.sleep(3600)
+
+    s = LocalStore(tempfile.mkdtemp(prefix="room-"))
+    doc = {"id": "cont1", "owner_uid": "ann", "vibe": None, "style_label": "", "accent": "#2F6BD0"}
+    await s.create_show(doc)
+    req = ShowRequest(source="x", style="calm", hosts=[{"name": "A"}], minutes=2)
+    room = ShowRoom(doc=doc, request=req, source="x", gemini=Quiet(), settings=Settings(), store=s,
+                    on_closed=lambda _id: None)
+    room.publish({"type": "segment", "seq": 1, "beat": 0, "start": 0, "final": False, "lines": []})
+    assert "next_up" not in room.doc and room.public_show()["next_up"] == []
+    room.publish({"type": "segment", "seq": 2, "beat": 0, "start": 0, "final": True, "lines": [], "next_up": ["the flood"]})
+    assert room.doc["next_up"] == ["the flood"] and room.public_show()["next_up"] == ["the flood"]
+    room.close()
+
+
 @check("a live pod closes on its theme: a breath, the ending, a fade; and \"ended\" says where the audio ends")
 async def _():
     from app.mixer import LIVE_OUTRO_GAP_S, LIVE_OUTRO_S, outro_tail
