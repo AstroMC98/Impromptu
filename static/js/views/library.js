@@ -9,7 +9,7 @@ import { flipById, slideIndicator, stagger } from "../motion.js";
 import { ring } from "../ring.js";
 import { navigate } from "../router.js";
 import { loginPath, session } from "../session.js";
-import { presenterOn, setPresenter } from "../presenter.js";
+import { presenterOn, setPresenter, setShowcase, showcaseOn } from "../presenter.js";
 import { openPodMenu } from "../sheets.js";
 import { applyAccent, gelFor, houseMode, initial, setHouseMode } from "../theme.js";
 import { bindActions } from "../ui.js";
@@ -358,10 +358,12 @@ export function templateCard(t, { selected = false, as = "button" } = {}) {
 export async function libraryView(root, { url }) {
   if (url.pathname === "/discover" || url.pathname === "/following") return discoverView(root, { url });
   applyAccent(document.documentElement, HOUSE_ACCENT);
+  const me = session.me;
+  // Showcase mode (the switch on /you, Shift S): Home is the tour of the studio instead.
+  if (me && showcaseOn()) return (await import("./showcase.js")).showcaseView(root);
   const el = document.createElement("div");
   el.className = "house-page home";
   const templates = session.options.templates || [];
-  const me = session.me;
   const first = me ? me.name.split(" ")[0] : "";
   const hour = new Date().getHours();
   const hello = hour < 12 ? `Morning, ${first}.` : hour < 18 ? `Hi ${first}.` : `Evening, ${first}.`;
@@ -588,6 +590,12 @@ export async function youView(root) {
             <button class="switch" type="button" role="switch" aria-checked="${presenterOn()}" aria-labelledby="presenter-label"
               aria-keyshortcuts="Shift+P" data-presenter></button>
           </div>
+          <div class="switch-row showcase-row">
+            <span class="col grow" id="showcase-label"><strong>Showcase mode</strong>
+              <span class="muted small">Home becomes a tour of the studio: one big card at a time, the real controls on each. Shift S anywhere, Shift R restarts it.</span></span>
+            <button class="switch" type="button" role="switch" aria-checked="${showcaseOn()}" aria-labelledby="showcase-label"
+              aria-keyshortcuts="Shift+S" data-showcase></button>
+          </div>
           <div class="switch-row house-row">
             <span class="col grow" id="house-label"><strong>Light or dark</strong>
               <span class="muted small">The house follows your device unless you pick one. The stage is always dark.</span></span>
@@ -612,6 +620,10 @@ export async function youView(root) {
   const syncPresenter = () => presenterSwitch.setAttribute("aria-checked", String(presenterOn()));
   presenterSwitch.addEventListener("click", () => setPresenter(!presenterOn()));
   addEventListener("presenter", syncPresenter);
+  const showcaseSwitch = el.querySelector("[data-showcase]");
+  const syncShowcase = () => showcaseSwitch.setAttribute("aria-checked", String(showcaseOn()));
+  showcaseSwitch.addEventListener("click", () => setShowcase(!showcaseOn()));
+  addEventListener("showcase", syncShowcase);
   // Light or dark: the three chips stay in step with the choice (and with the palette, if it sets it).
   const housePick = el.querySelector("[data-house-pick]");
   const syncHouse = () => housePick.querySelectorAll("[data-house]").forEach((b) => b.setAttribute("aria-pressed", String(houseMode() === b.dataset.house)));
@@ -641,7 +653,7 @@ export async function youView(root) {
     }
   });
   session.refresh();
-  return { unmount() { offHead(); removeEventListener("presenter", syncPresenter); } };
+  return { unmount() { offHead(); removeEventListener("presenter", syncPresenter); removeEventListener("showcase", syncShowcase); } };
 }
 
 /** The You page's balance: the studio clock fills with credits; on the demo, a top-up button. */

@@ -78,6 +78,7 @@ ROUTES = [   # name, path, signed in?
     ("discover", "/discover", True),
     ("library", "/library", True),
     ("you", "/you", True),
+    ("showcase", "/?showcase=1", True),    # Showcase mode: Home as the tour (the flag is stripped and stays on for this context)
     ("new", "/new", True),
     ("cohost", "/cohost", True),
     ("memo", "/memo", True),
@@ -99,7 +100,7 @@ ROUTES = [   # name, path, signed in?
 MASKS = ", ".join([
     ".clock", ".lm-clock", ".pl-time", "[data-r=where]", "[data-r=live]",     # clocks and positions
     ".cap", "[data-r=transcript] .np-line",                                   # spoken lines
-    ".pod-meta", ".lib-meta",                                                 # "4 min ago"
+    ".pod-meta", ".lib-meta", ".sc-where small",                              # "4 min ago"
     ".credits-chip", ".appnav-me .faint", ".credit-num", ".credit-ring",      # your balance
     "[data-ledger]", "[data-cost]", "[data-make] .card-head .faint",
     "[data-r=listeners]", "[data-r=hearts]",

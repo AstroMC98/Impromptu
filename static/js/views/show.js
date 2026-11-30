@@ -12,6 +12,8 @@ import { ShowController } from "../live/controller.js";
 import { navigate } from "../router.js";
 import { loginPath, session } from "../session.js";
 import { applyAccent } from "../theme.js";
+import { showcaseOn } from "../presenter.js";
+import { openContinueSheet, openInterruptSheet, openRestyleSheet } from "../sheets.js";
 import { confirmSheet } from "../ui.js";
 import { toast } from "../util.js";
 import { sleeve } from "./library.js";
@@ -72,6 +74,7 @@ export async function showView(root, { params }) {
 
   // The creator arrives here straight from the "Go live" click, with audio unlocked.
   if (ctl.live && ctl.canAutoplay) ctl.tuneInWhenReady();
+  applyIntent(root, ctl);
 
   let raf = 0;
   let last = 0;
@@ -92,16 +95,34 @@ export async function showView(root, { params }) {
   raf = requestAnimationFrame(frame);
   const markEnded = () => root.classList.toggle("show-ended", Boolean(ctl.store.ended));
   markEnded();
+  let keepOnAir = 0;
   const offStore = ctl.store.on((e) => {
     if (e.type === "plan") document.title = `${e.title} – Impromptu`;
     if (e.type === "saved" && ctl.store.producer) session.refresh();  // unused minutes come back
     markEnded();
     layout.onEvent?.(e);
+    // Showcase mode: the creator's pod keeps itself on air. Once a pod that signed off on its own
+    // is saved, the next episode starts from the hosts' own offer a few seconds later. Ending it
+    // yourself ("end now", idle) stops the loop (views/showcase.js explains the tour).
+    if (!keepOnAir && e.type === "saved" && showcaseOn() && ctl.store.producer && ctl.store.ended === "signed_off"
+        && (!ctl.store.show.kind || ctl.store.show.kind === "pod") && ctl.live) {
+      keepOnAir = setTimeout(async () => {
+        if (!showcaseOn() || !root.isConnected) return;
+        try {
+          const res = await api.continueShow(id, {});
+          toast("Showcase mode: the next episode is starting.");
+          navigate(`/show/${res.id}`, { replace: true });
+        } catch (err) {
+          toast(`Couldn't continue: ${err.message}`, 8000);
+        }
+      }, 6000);
+    }
   });
   const offCtl = ctl.on(() => layout.onPlay?.());
 
   return {
     unmount() {
+      clearTimeout(keepOnAir);
       cancelAnimationFrame(raf);
       mq.removeEventListener("change", mount);
       offStore();
@@ -113,6 +134,50 @@ export async function showView(root, { params }) {
       applyAccent(document.documentElement, "#B8336A");
     },
   };
+}
+
+/** Arriving from the tour (views/showcase.js) with something to do: ?callin=<text> fills and
+ *  focuses the call-in bar, ?open=interrupt|restyle|continue opens that sheet (interrupt takes
+ *  &text=, restyle takes &vibe=<preset id>). The parameters are stripped so a reload is just the pod. */
+function applyIntent(root, ctl) {
+  const url = new URL(location.href);
+  const q = url.searchParams;
+  if (!q.has("callin") && !q.has("open")) return;
+  const callin = q.get("callin");
+  const open = q.get("open");
+  const text = q.get("text") || "";
+  const vibe = q.get("vibe") || "";
+  for (const k of ["callin", "open", "text", "vibe"]) q.delete(k);
+  history.replaceState(history.state, "", url.pathname + url.search + url.hash);
+  // The layout mounts its controls synchronously, but a sheet wants the page settled first.
+  setTimeout(() => {
+    if (!root.isConnected) return;
+    if (callin !== null) {
+      const field = root.querySelector("#d-callin, #lm-callin");
+      if (!field) return toast("Call-ins are closed on this pod.");
+      field.value = callin;
+      field.focus();
+      if (callin) field.setSelectionRange(callin.length, callin.length);
+      return;
+    }
+    if (!ctl.store.producer) return toast("That's one for the pod's creator.");
+    if (open === "restyle") {
+      openRestyleSheet(ctl);
+      // The URL value is matched against the tiles, never put into a selector.
+      if (vibe) requestAnimationFrame(() => {
+        const tiles = document.querySelectorAll(".sheet-overlay:not(.closing) [data-vibe]");
+        [...tiles].find((t) => t.dataset.vibe === vibe)?.click();
+      });
+    }
+    else if (open === "continue") openContinueSheet(ctl);
+    else if (open === "interrupt") {
+      openInterruptSheet(ctl);
+      if (text) requestAnimationFrame(() => {
+        const field = document.querySelector(".sheet-overlay:not(.closing) #int-text");
+        if (field) { field.value = text; field.focus(); }
+      });
+    }
+  }, 350);
 }
 
 function errorScreen(root, message) {
