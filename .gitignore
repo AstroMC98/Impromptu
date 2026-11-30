@@ -15,3 +15,8 @@ data/
 *.log
 .DS_Store
 Thumbs.db
+
+# seat-pass links for the printed cards (tools/printables): they sign anyone into a seat
+tools/printables/passes.txt
+tools/printables/*.html
+tools/printables/*.pdf
