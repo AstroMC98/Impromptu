@@ -110,6 +110,30 @@ h1, h2, h3, .two {{ font-family: "Manrope", "Segoe UI", system-ui, sans-serif; m
 .cols {{ display: grid; grid-template-columns: 1fr 1fr; gap: 6mm; }}
 .num {{ display: flex; gap: 3mm; }} .num .tile {{ flex: 1; background: #fff; box-shadow: 0 0 0 .3mm #E3E5EC; }}
 .num b {{ font-size: 8mm; font-weight: 500; letter-spacing: -.04em; font-variant-numeric: tabular-nums; }}
+
+/* ---- side B: the diagram and the dollar table ----------------------------------------------------- */
+.sheet.b {{ gap: 2.2mm; padding-top: 8.5mm; }}
+.sheet.b .two {{ font-size: 9.4mm; }}
+.sheet.b > * {{ flex: none; }}
+.diagram {{ width: 271mm; height: 85mm; display: block; }}
+.diagram .dk {{ font-family: "Manrope"; font-size: 19px; font-weight: 800; letter-spacing: .1em; text-transform: uppercase; }}
+.diagram .dt {{ font-family: "Manrope"; font-size: 31px; font-weight: 700; letter-spacing: -.01em; }}
+.diagram .ds {{ font-size: 23px; }}
+.diagram .dl {{ font-family: "Manrope"; font-size: 20px; font-weight: 700; fill: #535968; }}
+.costs {{ display: grid; grid-template-columns: 1fr 1fr 1fr; column-gap: 6mm; row-gap: 0; }}
+.costs .row {{ display: grid; grid-template-columns: 1fr auto; column-gap: 3mm; padding: 1.5mm 0; border-top: .25mm solid #E3E5EC; align-content: start; }}
+.costs .row:nth-child(-n+3) {{ border-top: 0; padding-top: 0; }}
+.costs .row > div {{ display: flex; flex-direction: column; gap: .2mm; }}
+.costs b {{ font-family: "Manrope"; font-size: 3.1mm; font-weight: 700; letter-spacing: -.01em; }}
+.costs .row > div > span {{ font-size: 2.4mm; color: #737989; line-height: 1.3; }}
+.costs .usd {{ font-family: "Manrope"; font-size: 3.8mm; font-weight: 600; letter-spacing: -.03em; font-variant-numeric: tabular-nums; white-space: nowrap; text-align: right; justify-content: center; }}
+.costs p {{ grid-column: 1 / -1; margin: .5mm 0 0; font-size: 2.35mm; line-height: 1.32; color: #535968; }}
+/* ---- end side B ---- */
+
+
+
+
+
 """
 
 # ---- the seat card ------------------------------------------------------------------------------------
@@ -166,54 +190,161 @@ def sheet_a() -> str:
     <div class="box dark"><span class="k">Creator · restyle</span><b>Style switch</b><span>The next draft is rewritten in the new style, in character; the page re-tints from the style's accent.</span></div><div class="arr">→</div>
     <div class="box dark"><span class="k">Research</span><b>Google Search grounding</b><span>A lookup runs in the background; its findings come back as cited context, and the promised call-in is answered with them.</span></div>
   </div>
-  <div class="foot"><span class="l"><span class="dot"></span>Side B: the ending, the next episode, the cloud</span><span>{SITE}</span></div>
+  <div class="foot"><span class="l"><span class="dot"></span>Side B: the system diagram, and what it costs in dollars</span><span>{SITE}</span></div>
 </section>"""
 
 
+# ---- side B: the system diagram, and what it costs in dollars ---------------------------------------
+#
+# Prices are Google's paid-tier list prices, read from the Gemini API and Cloud Run pricing
+# pages on 2026-12-01 (Flash and TTS rates are promotional through 2026-12-31 and double on
+# 2027-01-01). Usage is a real 5-minute pod made on this build (7yvHz-pvFp-l: 340 s, 12
+# segments, 61 lines, 857 words), with prompt sizes measured from app/prompts.py:
+#   planner system 9.3k chars, writer system (cached) 15.6k chars, writer input 3.2k -> 6.5k chars
+#   over the show, a segment's JSON out ~670 chars; TTS audio is 25 tokens a second.
+
+INK, MUTE, LINE, PAPER, GEL, DARK = "#14161D", "#737989", "#C9CCD6", "#FFFFFF", "#8F7BFF", "#14161D"
+
+
+def _box(x, y, w, h, title, sub="", kind="paper", k="") -> str:
+    """A node: a rounded box with a kicker, a title and sub lines ("|" separates lines).
+    Diagram units are 0.1 mm at the printed size."""
+    fill = {"paper": PAPER, "dark": DARK, "gel": GEL, "soft": "#EEF0F6"}[kind]
+    fg = "#fff" if kind in ("dark", "gel") else INK
+    sub_fg = "rgba(255,255,255,.8)" if kind in ("dark", "gel") else "#535968"
+    k_fg = "rgba(255,255,255,.62)" if kind in ("dark", "gel") else MUTE
+    stroke = "" if kind in ("dark", "gel") else f' stroke="{LINE}" stroke-width="1.5"'
+    out = [f'<rect x="{x}" y="{y}" width="{w}" height="{h}" rx="16" fill="{fill}"{stroke}/>']
+    ty = y + 30
+    if k:
+        out.append(f'<text x="{x + 20}" y="{ty}" class="dk" fill="{k_fg}">{k}</text>')
+        ty += 28
+    out.append(f'<text x="{x + 20}" y="{ty}" class="dt" fill="{fg}">{title}</text>')
+    for i, line in enumerate(sub.split("|") if sub else []):
+        out.append(f'<text x="{x + 20}" y="{ty + 28 + i * 26}" class="ds" fill="{sub_fg}">{line}</text>')
+    return "".join(out)
+
+
+def _arrow(x1, y1, x2, y2, label="", lx=None, ly=None, both=False, dash=False, anchor="middle") -> str:
+    """A straight or elbowed connector with a label beside its middle."""
+    if x1 == x2 or y1 == y2:
+        d = f"M{x1},{y1} L{x2},{y2}"
+    else:
+        d = f"M{x1},{y1} L{(x1 + x2) / 2},{y1} L{(x1 + x2) / 2},{y2} L{x2},{y2}"
+    marks = ' marker-end="url(#ah)"' + (' marker-start="url(#ah0)"' if both else "")
+    dasha = ' stroke-dasharray="8 7"' if dash else ""
+    out = [f'<path d="{d}" fill="none" stroke="{MUTE}" stroke-width="2.2"{dasha}{marks}/>']
+    if label:
+        lx = (x1 + x2) / 2 if lx is None else lx
+        ly = (y1 + y2) / 2 - 8 if ly is None else ly
+        for i, line in enumerate(label.split("|")):
+            out.append(f'<text x="{lx}" y="{ly + i * 23}" class="dl" text-anchor="{anchor}">{line}</text>')
+    return "".join(out)
+
+
+def diagram() -> str:
+    """The system as deployed: browsers, one Cloud Run instance, the Gemini models and the Google
+    Cloud services around it. 10 units = 1 mm at the printed size (2710 x 850 = 271 x 85 mm)."""
+    p = []
+    a = p.append
+    # ---- people (left column, 0-440) ----
+    a(_box(0, 30, 440, 170, "Browsers", "Phone or laptop: no app, no install|Web Audio, WebSocket, ES modules|Creator, listeners, the room's seats", "dark", "People"))
+    a(_box(0, 240, 440, 130, "Seat pass QR", "/pass/&lt;token&gt;, an HMAC of the seat:|signs the phone in, opens the pod on air", "paper", "Demo day"))
+    a(_box(0, 410, 440, 130, "Co-host call", "The phone's mic, 16 kHz PCM, both ways|over one WebSocket; you can barge in", "paper", "Live"))
+    a(_box(0, 580, 440, 270, "What never passes through it", "Replays: a signed URL straight to Cloud|Storage, so audio bytes skip the instance|Sign-in: Firebase's pages and tokens|Models: Google's, behind one API key|The instance holds only what is live: the|rooms, their clocks, audio behind the playhead", "soft", "Design"))
+    # ---- Cloud Run (centre container, 640-1680) ----
+    a(f'<rect x="640" y="0" width="1040" height="660" rx="24" fill="#F3F4F8" stroke="{LINE}" stroke-width="1.5"/>')
+    a(f'<text x="665" y="36" class="dk" fill="{MUTE}">Cloud Run · service "podcasts" · asia-southeast1 (Singapore)</text>')
+    a(f'<text x="665" y="72" class="dt" fill="{INK}">One instance, on purpose</text>')
+    a(f'<text x="665" y="100" class="ds" fill="#535968">2 vCPU · 4 GiB · CPU always on · max 1, min 0 (scales to zero) · WebSockets up to 60 min</text>')
+    a(_box(665, 120, 495, 140, "FastAPI + uvicorn", "One worker: the live rooms are in its memory|Auth, the credits ledger, sharing, admin, passes", "paper", "app/main.py"))
+    a(_box(1185, 120, 470, 140, "ShowRoom · ShowRunner", "Planner → writer → voice, a segment ahead|The server-side live clock; the call-in queue", "gel", "app/room.py · show.py"))
+    a(_box(665, 275, 495, 140, "Mixer · levelling · MP3", "Theme, stings, reactions under the speaker|PCM frames stamped &lt;seq, sample&gt; → 48 kbps", "paper", "app/audio.py · mixer.py"))
+    a(_box(1185, 275, 470, 140, "Co-host bridge", "A Gemini Live session per call; the recording|is edited into an episode afterwards", "paper", "app/cohost.py"))
+    a(_box(665, 430, 495, 140, "Memo · briefings · watch", "A memo heard and researched, then rendered;|watchlists checked, a pod made at your time", "paper", "app/memo.py · briefing.py"))
+    a(_box(1185, 430, 470, 140, "Voices · faces · memory", "Designed voices (200 a project), persona|faces, what the hosts remember you approved", "paper", "app/voices.py · faces.py"))
+    a(f'<text x="665" y="606" class="ds" fill="#535968">GEMINI_API_KEY and SESSION_SECRET come from Secret Manager at deploy; the image from Artifact Registry.</text>')
+    a(f'<text x="665" y="634" class="ds" fill="#535968">Runtime service account: Firestore user, Storage object admin, Cloud Tasks enqueuer, signBlob on itself.</text>')
+    # ---- Gemini (right column, 1880-2710) ----
+    a(f'<rect x="1880" y="0" width="830" height="660" rx="24" fill="{DARK}"/>')
+    a(f'<text x="1905" y="36" class="dk" fill="rgba(255,255,255,.62)">Gemini API · one key · paid tier</text>')
+    a(f'<text x="1905" y="72" class="dt" fill="#fff">The models</text>')
+    a(_box(1905, 92, 780, 96, "gemini-3.8-flash", "Planner, writer, research, memo: JSON out, a prompt cache per show", "paper", "Words"))
+    a(_box(1905, 198, 780, 96, "gemini-3.8-flash-tts", "Each line in its host's voice as 24 kHz PCM; two speakers a request", "paper", "Voices"))
+    a(_box(1905, 304, 780, 96, "gemini-3.8-live", "The co-host: speech in, speech out, barge-in, Search as a tool", "paper", "Co-host"))
+    a(_box(1905, 410, 380, 118, "gemini-3.1-flash-image", "Persona faces: four|512-px frames a draw", "paper", "Faces"))
+    a(_box(2305, 410, 380, 118, "lyria-3-clip-preview", "30-s themes, made once|and shipped as the library", "paper", "Music"))
+    a(_box(1905, 540, 780, 96, "Grounding with Google Search", "Research on air, memo fact-checks, search watches: cited, named", "soft", "Tool"))
+    # ---- Google Cloud services (bottom row, the full width from the instance on) ----
+    for i, (t, s, k) in enumerate([
+        ("Firestore", "shows, segments, call-ins, sessions,|users, the credits ledger, albums", "Documents"),
+        ("Cloud Storage", "episode.mp3, sources, memo recordings,|music made for you; V4 signed URLs", "Files"),
+        ("Firebase Auth", "Google or email sign-in in the browser;|the ID token becomes a session cookie", "Sign-in"),
+        ("Cloud Tasks", "a scheduled briefing books one wake-up|call to /health, so nothing stays warm", "Wake"),
+    ]):
+        a(_box(640 + i * 523, 720, 500, 130, t, s, "paper", k))
+    # ---- arrows (the gaps are 200 units wide; labels stay inside them) ----
+    a(_arrow(440, 90, 640, 90, "HTTPS · JSON|WebSocket", 540, 48))
+    a(_arrow(640, 160, 440, 160, "PCM frames|&lt;seq, sample&gt;", 540, 198))
+    a(_arrow(440, 305, 640, 305, "303 → pod on air", 540, 345))
+    a(_arrow(440, 475, 640, 475, "mic in · voice out", 540, 515, both=True))
+    a(_arrow(1680, 140, 1880, 140, "generate_content|cached prompt", 1780, 98))
+    a(_arrow(1880, 246, 1680, 246, "audio stream|24 kHz PCM", 1780, 284))
+    a(_arrow(1680, 352, 1880, 352, "Live WebSocket", 1780, 392, both=True))
+    a(_arrow(1680, 469, 1880, 469, "faces · voice design", 1780, 509))
+    a(_arrow(890, 660, 890, 720, "writes as it goes", 905, 698, anchor="start"))
+    a(_arrow(1413, 660, 1413, 720, "episode.mp3", 1398, 698, anchor="end"))
+    a(f'<path d="M1936,720 L1936,684 L1500,684 L1500,660" fill="none" stroke="{MUTE}" stroke-width="2.2" marker-end="url(#ah)"/>')
+    a('<text x="1515" y="676" class="dl" text-anchor="start">verifies ID tokens</text>')
+    a(f'<path d="M2459,720 L2459,706 L1640,706 L1640,660" fill="none" stroke="{MUTE}" stroke-width="2.2" marker-end="url(#ah)"/>')
+    a('<text x="2474" y="700" class="dl" text-anchor="start">/health at the hour</text>')
+    a(_arrow(220, 200, 220, 240, "", dash=True))
+    defs = (f'<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">'
+            f'<path d="M0,0 L10,5 L0,10 z" fill="{MUTE}"/></marker>'
+            f'<marker id="ah0" viewBox="0 0 10 10" refX="1" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">'
+            f'<path d="M10,0 L0,5 L10,10 z" fill="{MUTE}"/></marker></defs>')
+    return f'<svg class="diagram" viewBox="0 0 2710 850" xmlns="http://www.w3.org/2000/svg">{defs}{"".join(p)}</svg>'
+
+
+# The dollar figures (see the note at the top of this block). Data, so the sheet and the README
+# say the same thing.
+COSTS = [
+    ("A 5-minute live pod", "measured: 340 s of show, 12 segments, 61 lines", "$0.15",
+     "voices $0.08 (8,100 audio tokens at $9 per M) · writing $0.04 (12 segments, a 3.9k-token cache hit each) · plan $0.01 · server $0.02"),
+    ("One credit = one pod-minute", "what the app charges; unused minutes come back", "3¢",
+     "so the 30-credit demo balance is about $0.90 of Gemini, and \"Reset to 30\" hands out 90 cents a press"),
+    ("Research on", "up to 6 grounded lookups a show", "+1.4¢ a query",
+     "Google Search grounding: 5,000 queries a month free, then $14 per 1,000 (the app charges +½ credit a minute)"),
+    ("Co-host call, 10 minutes", "Gemini 3.8 Live, the mic open throughout", "$0.15",
+     "$0.005 a minute of mic in + $0.018 a minute of the co-host talking, then a few cents to edit it (1 credit a minute)"),
+    ("Voice memo → 10-minute episode", "heard, fact-checked, rendered", "$0.30",
+     "the memo heard &lt; 1¢ · up to 5 searches ≤ 7¢ · the render ≈ $0.25 (10 credits)"),
+    ("A 5-minute briefing", "watchlist checked, a pod made", "$0.13 + checks",
+     "for 1 credit: the most under-priced thing in the app"),
+    ("Original music · a face", "Lyria 3 clip · Gemini 3.1 Flash Image", "4¢ · 18¢",
+     "one 30-s theme (2 credits) · four 512-px frames at $0.045 each (free to the user)"),
+    ("The server, while anyone's on", "2 vCPU + 4 GiB, instance-based, Singapore", "$0.19 an hour",
+     "$0.0000216 per vCPU-s + $0.0000024 per GiB-s · $0 idle · the first ≈ $5 a month free · a demo day (8 h) ≈ $1.50 · always on ≈ $140 a month"),
+    ("Storage", "Firestore + Cloud Storage", "cents a month",
+     "a pod is ≈ 60 document writes ($0.09 per 100,000) and ≈ 2 MB of MP3 ($0.02 per GB-month)"),
+]
+
+
 def sheet_b() -> str:
-    return f"""<section class="page sheet">
+    rows = "".join(
+        f'<div class="row"><div><b>{what}</b><span>{how}</span></div><div class="usd">{usd}</div><p>{note}</p></div>'
+        for what, how, usd, note in COSTS)
+    return f"""<section class="page sheet b">
   <div class="head">
     <div><span class="eyebrow">Impromptu · system architecture · side B</span>
-      <h1 class="two"><span>A pod never ends mid-sentence.</span><span class="ask">And the next one starts from where it left off.</span></h1></div>
+      <h1 class="two"><span>One instance, one key, six Google services.</span><span class="ask">A five-minute pod costs about fifteen cents.</span></h1></div>
     <img src="{BRAND}/impromptu-horizontal-on-light.svg" alt="Impromptu">
   </div>
-  <h2><i>3</i>The ending and the next episode</h2>
-  <div class="flow">
-    <div class="box"><span class="k">Sign-off</span><b>Only the close can end a show</b><span>A look back, one thing to remember, a question for the room, and what to cover next time, returned as data with the final segment.</span></div><div class="arr">→</div>
-    <div class="box"><span class="k">Safety net</span><b>Pre-voiced close</b><span>If the writers or the voice fail on the final segment, a goodbye recorded at the start plays, then the theme. Every pod ends whole.</span></div><div class="arr">→</div>
-    <div class="box gel"><span class="k">Continue from here</span><b>Server-side follow-on</b><span>The stored request, private notes included, plus a brief: what was covered, how it signed off, what you chose. A new hook, one line of callback, same hosts and style.</span></div><div class="arr">→</div>
-    <div class="box dark"><span class="k">After the show</span><b>Replay, clips, stats</b><span>The MP3 behind the playhead becomes the replay with chapters and transcript; who listened and for how long is kept per pod.</span></div>
-  </div>
-  <div class="cols">
-    <div>
-      <h2><i>4</i>The other ways in</h2>
-      <div class="grid" style="grid-template-columns:1fr 1fr">
-        <div class="tile"><span class="k">Voice memo</span><b>Ramble, get an episode</b><span>Gemini hears the memo, checks the claims with Search, drafts chapters for review, then produces the pod.</span></div>
-        <div class="tile"><span class="k">Co-host live</span><b>Gemini Live on the phone</b><span>A persona with a face, voice and memory talks it through with you in real time; the call is edited into an episode.</span></div>
-        <div class="tile"><span class="k">Briefings</span><b>From a watchlist</b><span>Sites, links and searches checked on a schedule; a private pod made from what changed, ready at your time.</span></div>
-        <div class="tile"><span class="k">Your voice</span><b>Custom voices and personas</b><span>Hosts you cast, with faces, delivery notes and memory; your own voice as a host or the opener.</span></div>
-      </div>
-    </div>
-    <div>
-      <h2><i>5</i>On Google Cloud</h2>
-      <div class="grid" style="grid-template-columns:1fr 1fr 1fr">
-        <div class="tile"><span class="k">Models</span><b>Gemini 3.8 Flash · TTS · Live</b><span>Writers, voices, co-host calls</span></div>
-        <div class="tile"><span class="k">Grounding</span><b>Google Search</b><span>Research with named outlets</span></div>
-        <div class="tile"><span class="k">Music</span><b>Lyria</b><span>A theme per show, or the library</span></div>
-        <div class="tile"><span class="k">Runtime</span><b>Cloud Run</b><span>Singapore; one room per live show, scales per pod</span></div>
-        <div class="tile"><span class="k">Data</span><b>Firestore · Cloud Storage</b><span>Pods, transcripts, audio</span></div>
-        <div class="tile"><span class="k">Sign-in</span><b>Firebase Auth</b><span>Email and Google; seat passes for a demo</span></div>
-      </div>
-      <h2 style="margin-top:4.5mm"><i>6</i>Measured on the live site</h2>
-      <div class="num">
-        <div class="tile"><b>19 s</b><span>Go live to the hosts heard</span></div>
-        <div class="tile"><b>25 s</b><span>Call-in sent to on air</span></div>
-        <div class="tile"><b>&lt; 1 s</b><span>Co-host reply on the phone</span></div>
-        <div class="tile"><b>1 / min</b><span>Credit per minute, unused refunded</span></div>
-      </div>
-    </div>
-  </div>
-  <div class="foot"><span class="l"><span class="dot"></span>Explicit prompt cache per show · cost metered per minute · the recording is never cut</span><span>Marc Castro &amp; Cid Ual · AI Builder Cup, Top 50</span></div>
+  <h2><i>3</i>The system, as deployed</h2>
+  {diagram()}
+  <h2><i>4</i>What it costs, in dollars (and what a credit is worth)</h2>
+  <div class="costs">{rows}</div>
+  <div class="foot"><span class="l"><span class="dot"></span>Prices: Google's Gemini API and Cloud Run pricing pages, paid tier, read 1 Dec 2026; Flash and TTS list prices double from 1 Jan 2027 · usage: a real 5-minute pod on this build</span><span>Marc Castro &amp; Cid Ual · AI Builder Cup, Top 50</span></div>
 </section>"""
 
 
