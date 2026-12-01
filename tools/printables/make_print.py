@@ -84,6 +84,25 @@ h1, h2, h3, .two {{ font-family: "Manrope", "Segoe UI", system-ui, sans-serif; m
 .card .foot b {{ color: rgba(255,255,255,.85); font-weight: 700; }}
 .card .foot code {{ font-family: "Manrope"; font-weight: 700; letter-spacing: .06em; color: #fff; }}
 
+/* ---- the back of the seat card: the light house, the seat's gel as the accent ------------------- */
+.card.back {{ color: #14161D; background: radial-gradient(70% 55% at 85% 0%, color-mix(in oklch, var(--gel) 22%, #FBFBFD), transparent 70%), #FBFBFD; }}
+.card.back::before {{ content: none; }}
+.card.back .seat {{ color: #535968; border-color: rgba(20,22,29,.25); }}
+.card.back .two {{ font-size: 9.6mm; color: #14161D; }} .card.back .two .ask {{ color: var(--gel); }}
+.card.back .lede {{ margin: 0; font-size: 3mm; line-height: 1.4; color: #535968; }}
+.vs {{ display: flex; flex-direction: column; margin-top: 1mm; }}
+.vhead, .vrow {{ display: grid; grid-template-columns: 17mm 1fr 1.25fr; column-gap: 3mm; align-items: start; }}
+.vhead {{ font-family: "Manrope"; font-size: 2.5mm; font-weight: 800; letter-spacing: .08em; text-transform: uppercase; color: #737989; padding-bottom: 1.4mm; border-bottom: .35mm solid #14161D; }}
+.vhead .us {{ color: var(--gel); }}
+.vrow {{ padding: 1.7mm 0; border-bottom: .25mm solid #E3E5EC; }}
+.vrow .k {{ padding-top: .3mm; }}
+.vrow p {{ margin: 0; font-size: 2.65mm; line-height: 1.35; color: #535968; }}
+.vrow p.us {{ color: #14161D; }}
+.try {{ margin-top: 1mm; display: flex; flex-direction: column; gap: 1.6mm; }}
+.chips {{ display: flex; gap: 2mm; }}
+.chips span {{ flex: 1; font-family: "Manrope"; font-size: 2.6mm; font-weight: 700; line-height: 1.3; padding: 2.2mm 2.6mm; border-radius: 3mm; background: color-mix(in oklch, var(--gel) 14%, #fff); color: #14161D; }}
+.card.back .foot {{ color: #737989; }} .card.back .foot span:first-child {{ color: #535968; }}
+
 /* ---- the architecture sheet: the light house, A4 landscape --------------------------------------- */
 .sheet {{ width: 297mm; height: 210mm; padding: 11mm 13mm 9mm; display: flex; flex-direction: column; gap: 4.5mm;
   background: radial-gradient(58% 78% at 18% -14%, rgba(255,178,87,.22), transparent 70%), radial-gradient(52% 70% at 88% -10%, rgba(143,123,255,.17), transparent 70%), #FBFBFD; }}
@@ -156,6 +175,49 @@ def card(s: dict, gel: str) -> str:
 </section>"""
 
 
+# The back: what a seat holder most often asks, "how is this different from NotebookLM?". The
+# NotebookLM column states what Google has published about Audio Overviews (interactive mode,
+# customisation, sharing) as of 2026-12; the Impromptu column states what this build does.
+VERSUS = [
+    ("Made", "Whole, then played. To change it, make another.",
+     "Twenty seconds at a time, while you listen. It changes mid-show."),
+    ("Who hears it", "You. People with the link hear the same file.",
+     "A room. Everyone on the link is on one live clock, late joiners too."),
+    ("Talking back", "Interactive mode: you join and ask, the hosts pause and reply. Your own overview, in English.",
+     "Anyone in the room calls in from their phone. The hosts say your name, answer, and carry on; the recording is never cut."),
+    ("Steering", "A focus, tone, format and length, chosen before it is made.",
+     "A word in their ear, go deeper, move on, a restyle, a dropped photo or link, all while it plays."),
+    ("The hosts", "The house pair, with the tone and format you pick.",
+     "Hosts you cast: faces, designed voices, delivery notes, memory. Or your own voice."),
+    ("Ways in", "The sources in your notebook.",
+     "A prompt, a document, a link, a two-minute voice memo, a live call with a co-host, a watchlist briefing."),
+    ("After", "A file in the notebook.",
+     "A replay with chapters, clips and who listened; one tap starts the next episode from here."),
+]
+
+
+def card_back(s: dict, gel: str) -> str:
+    rows = "".join(
+        f'<div class="vrow"><span class="k">{k}</span><p>{a}</p><p class="us">{b}</p></div>' for k, a, b in VERSUS)
+    return f"""<section class="page card back" style="--gel:{gel}">
+  <div class="top"><img src="{BRAND}/impromptu-horizontal-on-light.svg" alt="Impromptu"><span class="seat">Seat {s['seat']}</span></div>
+  <h1 class="two"><span>An Audio Overview is a recording.</span><span class="ask">A pod is a room that's on air.</span></h1>
+  <p class="lede">NotebookLM's Audio Overviews are good. Impromptu starts where they stop: the moment you want to say something.</p>
+  <div class="vs">
+    <div class="vhead"><span></span><span>NotebookLM Audio Overview</span><span class="us">Impromptu pod</span></div>
+    {rows}
+  </div>
+  <div class="try">
+    <span class="k">Try it from this seat, right now</span>
+    <div class="chips"><span>Ask something only you would ask</span><span>Hand the hosts a link or a photo</span><span>Press the heart, then see the stats after</span></div>
+  </div>
+  <div class="foot">
+    <span>How a call-in lands without cutting the recording is on side A of the sheet on the table.</span>
+    <span>Not affiliated with Google's NotebookLM; its features as Google describes them, December 2026. This seat works until the end of {s['until']}.</span>
+  </div>
+</section>"""
+
+
 # ---- the architecture sheet ----------------------------------------------------------------------------
 
 def sheet_a() -> str:
@@ -219,9 +281,9 @@ def _box(x, y, w, h, title, sub="", kind="paper", k="") -> str:
     if k:
         out.append(f'<text x="{x + 20}" y="{ty}" class="dk" fill="{k_fg}">{k}</text>')
         ty += 28
-    out.append(f'<text x="{x + 20}" y="{ty}" class="dt" fill="{fg}">{title}</text>')
+    out.append(f'<text x="{x + 20}" y="{ty}" class="dt" fill="{fg}" data-max="{w - 36}">{title}</text>')
     for i, line in enumerate(sub.split("|") if sub else []):
-        out.append(f'<text x="{x + 20}" y="{ty + 28 + i * 26}" class="ds" fill="{sub_fg}">{line}</text>')
+        out.append(f'<text x="{x + 20}" y="{ty + 28 + i * 26}" class="ds" fill="{sub_fg}" data-max="{w - 36}">{line}</text>')
     return "".join(out)
 
 
@@ -256,15 +318,15 @@ def diagram() -> str:
     a(f'<rect x="640" y="0" width="1040" height="660" rx="24" fill="#F3F4F8" stroke="{LINE}" stroke-width="1.5"/>')
     a(f'<text x="665" y="36" class="dk" fill="{MUTE}">Cloud Run · service "podcasts" · asia-southeast1 (Singapore)</text>')
     a(f'<text x="665" y="72" class="dt" fill="{INK}">One instance, on purpose</text>')
-    a(f'<text x="665" y="100" class="ds" fill="#535968">2 vCPU · 4 GiB · CPU always on · max 1, min 0 (scales to zero) · WebSockets up to 60 min</text>')
+    a(f'<text x="665" y="100" class="ds" fill="#535968" data-max="990">2 vCPU · 4 GiB · CPU always on · max 1, min 0 (scales to zero) · WebSockets up to 60 min</text>')
     a(_box(665, 120, 495, 140, "FastAPI + uvicorn", "One worker: the live rooms are in its memory|Auth, the credits ledger, sharing, admin, passes", "paper", "app/main.py"))
     a(_box(1185, 120, 470, 140, "ShowRoom · ShowRunner", "Planner → writer → voice, a segment ahead|The server-side live clock; the call-in queue", "gel", "app/room.py · show.py"))
     a(_box(665, 275, 495, 140, "Mixer · levelling · MP3", "Theme, stings, reactions under the speaker|PCM frames stamped &lt;seq, sample&gt; → 48 kbps", "paper", "app/audio.py · mixer.py"))
     a(_box(1185, 275, 470, 140, "Co-host bridge", "A Gemini Live session per call; the recording|is edited into an episode afterwards", "paper", "app/cohost.py"))
     a(_box(665, 430, 495, 140, "Memo · briefings · watch", "A memo heard and researched, then rendered;|watchlists checked, a pod made at your time", "paper", "app/memo.py · briefing.py"))
     a(_box(1185, 430, 470, 140, "Voices · faces · memory", "Designed voices (200 a project), persona|faces, what the hosts remember you approved", "paper", "app/voices.py · faces.py"))
-    a(f'<text x="665" y="606" class="ds" fill="#535968">GEMINI_API_KEY and SESSION_SECRET come from Secret Manager at deploy; the image from Artifact Registry.</text>')
-    a(f'<text x="665" y="634" class="ds" fill="#535968">Runtime service account: Firestore user, Storage object admin, Cloud Tasks enqueuer, signBlob on itself.</text>')
+    a(f'<text x="665" y="606" class="ds" fill="#535968" data-max="990">GEMINI_API_KEY and SESSION_SECRET come from Secret Manager at deploy; the image from Artifact Registry.</text>')
+    a(f'<text x="665" y="634" class="ds" fill="#535968" data-max="990">Runtime service account: Firestore user, Storage object admin, Cloud Tasks enqueuer, signBlob on itself.</text>')
     # ---- Gemini (right column, 1880-2710) ----
     a(f'<rect x="1880" y="0" width="830" height="660" rx="24" fill="{DARK}"/>')
     a(f'<text x="1905" y="36" class="dk" fill="rgba(255,255,255,.62)">Gemini API · one key · paid tier</text>')
@@ -348,9 +410,27 @@ def sheet_b() -> str:
 </section>"""
 
 
+# Any SVG label wider than the box it sits in is squeezed to fit (measured with the real fonts),
+# so a glyph-width difference between the preview and the print engine can't push text out.
+FIT_JS = """
+window.fitText = function () {
+  let n = 0;
+  for (const t of document.querySelectorAll('text[data-max]')) {
+    const max = parseFloat(t.dataset.max);
+    t.removeAttribute('textLength');
+    const w = t.getComputedTextLength();
+    if (w > max) { t.setAttribute('textLength', max); t.setAttribute('lengthAdjust', 'spacingAndGlyphs'); n++; }
+  }
+  return n;
+};
+document.fonts.ready.then(() => window.fitText());
+"""
+
+
 def doc(body: str, size: str) -> str:
     return f"""<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Impromptu printables</title>
-<style>@page {{ size: {size}; margin: 0; }} {CSS}</style></head><body>{body}</body></html>"""
+<style>@page {{ size: {size}; margin: 0; }} {CSS}</style></head><body>{body}
+<script>{FIT_JS}</script></body></html>"""
 
 
 async def main() -> None:
@@ -366,6 +446,9 @@ async def main() -> None:
             await page.goto(f.as_uri())
             await page.evaluate("document.fonts.ready")
             await page.wait_for_timeout(300)
+            squeezed = await page.evaluate("window.fitText()")
+            if squeezed:
+                print(f"  {pdf.name}: {squeezed} labels squeezed to fit their boxes")
             await page.pdf(path=str(pdf), format=size, landscape=landscape, print_background=True, prefer_css_page_size=True,
                            margin={"top": "0", "right": "0", "bottom": "0", "left": "0"})
             if png:
@@ -375,10 +458,13 @@ async def main() -> None:
         # A5 portrait = 148 x 210 mm = 559 x 794 px at 96 dpi
         for s in seats:
             gel = GELS[(s["seat"] - 1) % len(GELS)]
-            await render(doc(card(s, gel), "A5 portrait"), OUT / f"Seat {s['seat']} - join QR (A5).pdf",
+            await render(doc(card(s, gel) + card_back(s, gel), "A5 portrait"), OUT / f"Seat {s['seat']} - join QR (A5, two sides).pdf",
                          OUT / f"Seat {s['seat']} - preview.png", "A5", False, (559, 794))
-        await render(doc("".join(card(s, GELS[(s["seat"] - 1) % len(GELS)]) for s in seats), "A5 portrait"),
-                     OUT / "All seats - join QRs (A5, one per page).pdf", None, "A5", False, (559, 794))
+            await render(doc(card_back(s, gel), "A5 portrait"), HERE / f"seat-{s['seat']}-back.pdf",
+                         OUT / f"Seat {s['seat']} - back preview.png", "A5", False, (559, 794))
+            await render(doc(card(s, gel), "A5 portrait"), HERE / f"Seat {s['seat']} - join QR (A5).pdf", None, "A5", False, (559, 794))
+        await render(doc("".join(card(s, g) + card_back(s, g) for s in seats for g in [GELS[(s["seat"] - 1) % len(GELS)]]), "A5 portrait"),
+                     OUT / "All seats - join QRs (A5, front and back, one seat per sheet).pdf", None, "A5", False, (559, 794))
         # A4 landscape = 297 x 210 mm = 1123 x 794 px
         await render(doc(sheet_a() + sheet_b(), "A4 landscape"), OUT / "System architecture (A4 landscape, two sides).pdf",
                      None, "A4", True, (1123, 794))
