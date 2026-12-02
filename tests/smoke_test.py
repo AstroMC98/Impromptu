@@ -1012,6 +1012,7 @@ def main() -> int:
         "MUSIC_DIR": str(music_library(Path(data_dir, "music"))), "MEMO_MAX_MB": "1",
         "STINGER_DELAY_SECONDS": "0",
         "COHOST_RECONNECT_SECONDS": "4",
+        "FIGURE_CHECK": "false",      # the fake research cites pages that don't exist (unit tests cover it)
     }
     py = sys.executable
     app_log = Path(data_dir, "app.log")

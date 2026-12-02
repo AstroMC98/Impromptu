@@ -18,6 +18,9 @@ import httpx
 import numpy as np
 
 os.environ.setdefault("DATA_DIR", tempfile.mkdtemp(prefix="podcasts-unit-"))
+# The fake research cites real-looking pages: never open them. The figure-check tests turn
+# it on with a fake network (see "figure check").
+os.environ.setdefault("FIGURE_CHECK", "false")
 
 from app import editing as ed  # noqa: E402
 from app import prompts, sources  # noqa: E402
@@ -4123,6 +4126,133 @@ async def _():
     ended = [e for e in sent if e["type"] == "ended"][0]
     assert room.clock.audio_end == 2400 + len(out) and ended["end"] == room.clock.audio_end
     assert (await s.get_show("live2"))["samples"] == room.clock.audio_end
+
+
+# ---- figure check (app/factcheck.py) ---------------------------------------------------------------
+
+@check("figure check: figures are read the way they're written, and years and codes are not figures")
+async def _():
+    from app import factcheck as fc
+
+    def got(t):
+        return [(f.text, f.value) for f in fc.figures(t)]
+    assert got("31% of adults") == [("31%", 31.0)]
+    assert got("1.2 million people and $4.5bn") == [("1.2 million", 1.2e6), ("4.5bn", 4.5e9)]
+    assert got("1,230,000 jobs, 30.8 per cent, 12k fans") == [("1,230,000", 1230000.0), ("30.8 per cent", 30.8),
+                                                              ("12k", 12000.0)]
+    assert got("COVID-19 in 2023, the 19th century, 24/7, 3D, version 1.2.3") == []
+    assert [f.value for f in fc.figures("in 2023", years=True)] == [2023.0]
+    assert got("on November 3, Nov. 3: 56,012 runners; marketing 5 apps") == [("56,012", 56012.0), ("5", 5.0)]
+
+
+@check("figure check: a figure is found when the page rounds to it; otherwise it's a near miss, named")
+async def _():
+    from app import factcheck as fc
+    page = fc.page_from_text("https://g.co/r1", "https://www.reuters.com/a", "Reuters",
+                             "The survey found 30.8 percent of adults put tasks off.\n"
+                             "Some 1,230,000 people took part in 2025.\nThree in 10 adults said so. Often ten.")
+    found = fc.check_claim("About 31% of adults procrastinate", [page], "Reuters")
+    assert found.status == "found" and found.quote == "The survey found 30.8 percent of adults put tasks off."
+    assert found.url == "https://www.reuters.com/a" and found.domain == "reuters.com" and found.outlet_match
+    assert fc.check_claim("1.2 million people took part", [page]).status == "found"   # 1,230,000 said as 1.2 million
+    assert fc.check_claim("3 in 10 adults", [page]).status == "found"                 # "Three in 10"
+    near = fc.check_claim("45% of adults and 1.2 million people", [page])
+    assert near.status == "near" and near.missing == ["45%"] and "1,230,000" in near.quote   # the closest sentence
+    assert fc.check_claim("1.25 million people", [page]).status == "near"             # 1.23 isn't 1.25
+    assert fc.check_claim("Night sounds louder", [page]).status == "none"
+    assert fc.check_claim("31% of adults", [fc.Page(asked="x", error="403")]).status == "unread"
+    assert fc.outlet_matches("The New York Times", "nytimes.com")
+    assert fc.outlet_matches("World Health Organization", "who.int")
+    assert fc.outlet_matches("Pew Research Center", "pewresearch.org") and not fc.outlet_matches("Reuters", "bbc.co.uk")
+    assert "NOT ON THE CITED PAGE: 45%" in fc.writer_tag(near) and fc.writer_tag(fc.Check("none")) == ""
+
+
+def _figure_web():
+    """A fake web: a Google grounding redirect to a Reuters page, and a page that refuses."""
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.host == "vertexaisearch.cloud.google.com":
+            return httpx.Response(302, headers={"location": "https://www.reuters.com/world/noise"})
+        if request.url.host == "www.reuters.com":
+            return httpx.Response(200, html="<html><title>Cities are louder at night | Reuters</title><body>"
+                                            "<p>Night noise rose 31.2 percent in a decade, the study found.</p>"
+                                            "<p>It surveyed 4,000 residents.</p></body></html>")
+        return httpx.Response(403, text="no bots")
+    return httpx.MockTransport(handler)
+
+
+@check("figure check: a memo's findings are checked on the real pages, and the writers are told what's missing")
+async def _():
+    from app import factcheck as fc
+    from app.models import Finding, ResearchDossier, WebSource
+    real = sources._resolve
+
+    async def fake_resolve(host, port):
+        return ["93.184.216.34"]
+    sources._resolve = fake_resolve
+    try:
+        redirect = "https://vertexaisearch.cloud.google.com/grounding-api-redirect/AbC"
+        dossier = ResearchDossier(ok=True, findings=[
+            Finding(id=1, claim="Night noise rose about 31% in ten years.", outlet="Reuters"),
+            Finding(id=2, claim="Some 5 million city residents sleep badly.", outlet="Reuters"),
+            Finding(id=3, claim="Night feels louder.", outlet="Reuters"),
+        ], sources=[WebSource(title="reuters.com", url=redirect, domain="vertexaisearch.cloud.google.com"),
+                    WebSource(title="paywall.example", url="https://paywall.example/x", domain="paywall.example")])
+        tally = await fc.check_dossier(dossier, transport=_figure_web())
+    finally:
+        sources._resolve = real
+    assert tally == {"found": 1, "near": 1, "unread": 0}, tally
+    one, two, three = (f.check for f in dossier.findings)
+    assert one["status"] == "found" and one["quote"] == "Night noise rose 31.2 percent in a decade, the study found."
+    assert one["url"] == "https://www.reuters.com/world/noise" and one["outlet_match"]
+    assert two["status"] == "near" and two["missing"] == ["5 million"] and three["status"] == "none"
+    # the expiring Google redirect becomes the page's own address and title; the refused page stays as cited
+    first, second = dossier.sources
+    assert first.url == "https://www.reuters.com/world/noise" and first.domain == "reuters.com"
+    assert first.title.startswith("Cities are louder") and second.url == "https://paywall.example/x"
+    source = prompts.memo_source(_brief(), dossier, "Marc")
+    assert "[R1] Night noise rose about 31% in ten years. — Reuters [figure checked: it's on reuters.com]" in source
+    assert "[R2] Some 5 million city residents sleep badly. — Reuters [FIGURE NOT ON THE CITED PAGE: 5 million" in source
+    assert "[R3] Night feels louder. — Reuters\n" in source + "\n"
+
+
+@check("figure check: a live lookup's brief says which figures are on its pages before the hosts get it")
+async def _():
+    from app import factcheck as fc
+    r = _runner(research=True)
+    r.gemini = ResearchDesk()                       # "Zion Williamson averaged 24 points." citing espn.com
+    r.settings = Settings(figure_check=True)
+    real = fc.read_pages
+    zion = ("https://espn.com/z", "https://www.espn.com/nba/zion", "Zion stats")
+    pages = {"ok": [fc.page_from_text(*zion, "Williamson is averaging 24.3 points per game this season.")],
+             "near": [fc.page_from_text(*zion, "Williamson is averaging 21.7 points per game.")],
+             "unread": [fc.Page(asked="https://espn.com/z", error="too slow")]}
+    try:
+        for case, want in (("ok", "found"), ("near", "near"), ("unread", "unread")):
+            async def fake_read(urls, case=case, **kw):
+                assert urls == ["https://espn.com/z"], urls
+                return pages[case]
+            fc.read_pages = fake_read
+            c, _ = r.add_comment("Jo", f"Zion's numbers? ({case})", "listener")
+            r._start_research("Zion Williamson points", comment=c)
+            await asyncio.gather(*list(r._research_tasks))
+            x = r.context[c.research_id]
+            assert [k["status"] for k in x.checks] == [want], (case, x.checks)
+            assert "FIGURE CHECK" in x.text and x.text.startswith("Zion Williamson averaged 24 points.")
+            if want == "found":
+                assert x.sources[0]["url"] == "https://www.espn.com/nba/zion" and "found on espn.com" in x.text
+                assert x.checks[0]["quote"].startswith("Williamson is averaging 24.3")
+            if want == "near":
+                assert "NOT on any cited page" in x.text
+            if want == "unread":
+                assert "couldn't be opened" in x.text
+            assert "text" not in x.public() and x.public()["checks"]     # listeners see the check, not the brief
+    finally:
+        fc.read_pages = real
+    r.settings = Settings(figure_check=False)
+    c, _ = r.add_comment("Jo", "And now?", "listener")
+    r._start_research("Zion again", comment=c)
+    await asyncio.gather(*list(r._research_tasks))
+    assert r.context[c.research_id].checks == [] and "FIGURE CHECK" not in r.context[c.research_id].text
 
 
 def main() -> int:

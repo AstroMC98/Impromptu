@@ -187,6 +187,11 @@ class Settings(BaseSettings):
     research_max_beats: int = 3          # of those, at most this many for chapters
     # A lookup taking longer is abandoned; the hosts answer with what they know.
     research_timeout_seconds: float = 30.0
+    # Open the pages research cites and look for each figure the hosts will say
+    # (app/factcheck.py). A figure that isn't there is said without the exact number.
+    figure_check: bool = True
+    figure_check_seconds: float = 8.0        # per page, for a voice memo's research
+    figure_check_live_seconds: float = 6.0   # per page, while a live show waits for a lookup
 
     # ---- co-hosting (you talk live with an AI co-host; see cohost.py) ----------
     # A Gemini Live native-audio model: speech in, speech out, with barge-in. 3.8 Live

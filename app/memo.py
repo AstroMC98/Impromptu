@@ -31,7 +31,7 @@ import secrets
 import time
 from typing import Awaitable, Callable, TypeVar
 
-from . import prompts
+from . import factcheck, prompts
 from .accounts import Accounts
 from .catalog import PRESETS_BY_ID, TEMPLATES_BY_ID, accent_for, style_label, template_request
 from .config import Settings
@@ -311,6 +311,14 @@ class MemoJob:
         except Exception as exc:
             log.warning("memo pod %s: research failed, carrying on without it: %s", self.id, exc)
             dossier = ResearchDossier(ok=False, searched_at=time.time())
+        if dossier.ok and s.figure_check:
+            self._update(detail="Checking the figures on the cited pages")
+            try:
+                checked = await factcheck.check_dossier(dossier, contact=s.public_url,
+                                                        timeout=s.figure_check_seconds)
+                log.info("memo pod %s: figures checked %s", self.id, checked)
+            except Exception:       # the check is a safeguard: the episode goes ahead without it
+                log.exception("memo pod %s: figure check failed", self.id)
         found = (f"{len(dossier.findings)} findings from {len(dossier.sources)} sources" if dossier.ok
                  else "The research didn't come back; the hosts will stick to your memo")
         self._update({"research": dossier.model_dump()}, detail=found)
@@ -502,8 +510,21 @@ class MemoJob:
             "summary": self.doc.get("about", ""),
             "credit": f"Made from a voice memo by {self.credit}.",
             "sources": ((self.doc.get("research") or {}).get("sources") or [])[:12],
+            "checks": self._figure_checks(),
             "music": about_music,
         }
+
+    def _figure_checks(self) -> list[dict]:
+        """The research findings the episode used, with whether each figure is on its page
+        (factcheck.py): the show notes quote the page's own sentence, to look up later."""
+        excluded = set(self.doc.get("research_excluded") or [])
+        out = []
+        for f in (self.doc.get("research") or {}).get("findings") or []:
+            check = f.get("check") or {}
+            if f.get("id") in excluded or check.get("status") not in ("found", "near", "unread"):
+                continue
+            out.append({**check, "claim": f.get("claim", ""), "outlet": f.get("outlet", "")})
+        return out[:12]
 
     async def _fail(self, message: str) -> None:
         try:

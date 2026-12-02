@@ -40,7 +40,7 @@ import time
 from dataclasses import asdict, dataclass, field
 from typing import Protocol
 
-from . import craft
+from . import craft, factcheck
 from .clock import LiveClock
 from .config import Settings
 from .limits import COMMENT_CHARS, COMMENTS_PER_SHOW, NAME_CHARS, QUEUED_COMMENTS_PER_SHOW
@@ -275,6 +275,7 @@ class ShowRunner:
         self._hearts_seq = -HEARTS_EVERY_SEGMENTS
         self._lookups = 0                         # research started (Research on)
         self._research_tasks: set[asyncio.Task] = set()
+        self.figure_checks: list[dict] = []       # every lookup's figure checks, saved with the pod
 
         self.sec_per_line = SECONDS_PER_LINE[min(2, len(request.hosts))]
         self.words_per_sec = WORDS_PER_SECOND
@@ -1514,15 +1515,35 @@ class ShowRunner:
             return
         log.info("research for %r came back in %.1fs, %d sources", query, time.monotonic() - started,
                  len(found.sources))
+        checks = await self._check_figures(found)
         item = ContextItem(
-            kind="research", name=query[:120], text=found.text, when="now", cite=self.req.cite,
-            added_by="the research desk", for_beat=beat, comment_id=comment.id if comment else None,
-            sources=found.sources, queries=found.queries, search_suggestions=found.suggestions,
+            kind="research", name=query[:120], text=found.text + factcheck.brief_note(checks), when="now",
+            cite=self.req.cite, added_by="the research desk", for_beat=beat,
+            comment_id=comment.id if comment else None, sources=found.sources, queries=found.queries,
+            search_suggestions=found.suggestions, checks=[c.public() for c in checks],
         )
         self.add_context(item)            # numbers it, publishes it and wakes the loop
         if comment is not None:
             comment.research, comment.research_id = "ready", item.id
             self._publish_comment(comment)
+
+    async def _check_figures(self, found) -> list[factcheck.Check]:
+        """Open the pages a lookup cites and look for each figure in its brief (factcheck.py).
+        A safeguard: if it fails, the brief goes to the hosts as it came."""
+        if not self.settings.figure_check or not found.sources:
+            return []
+        started = time.monotonic()
+        try:
+            checks = await factcheck.check_brief(found.text, found.sources, contact=self.settings.public_url,
+                                                 timeout=self.settings.figure_check_live_seconds)
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            log.exception("figure check failed")
+            return []
+        log.info("figure check: %s in %.1fs", factcheck.tally(checks), time.monotonic() - started)
+        self.figure_checks += [c.public() for c in checks]
+        return checks
 
     # ---- events -------------------------------------------------------------------
 

@@ -448,6 +448,9 @@ class Finding(BaseModel):
     date: str = ""
     answers: list[int] = []          # the memo's questions it speaks to (1-based)
     confidence: Literal["solid", "mixed", "thin"] = "solid"
+    # Whether its figure is on a cited page (app/factcheck.Check.public): status found,
+    # near, unread or none, the page's own sentence, and where it is. None = not checked.
+    check: dict | None = None
 
 
 class WebSource(BaseModel):
@@ -502,6 +505,7 @@ class ContextItem(BaseModel):
     # what it rests on. Search suggestions are Google's chips, shown with the result.
     for_beat: int | None = None
     sources: list[dict] = []          # {title, url, domain}
+    checks: list[dict] = []           # research: its figures looked for on those pages (factcheck)
     queries: list[str] = []
     search_suggestions: list[str] = []
 

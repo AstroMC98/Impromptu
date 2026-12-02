@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import time
 
-from . import craft
+from . import craft, factcheck
 from .catalog import COHOST_MODES_BY_ID, INTRO_OPENINGS_BY_ID, MUSIC_MOODS, TEMPLATES, VOCAL_TAGS, VOICE_GENDER, VOICES
 from .models import (
     CohostRequest, ContextBrief, ContextItem, Host, HostRequest, InterruptNote, ListenerComment, MemoBrief,
@@ -414,7 +414,8 @@ def memo_source(brief: MemoBrief, dossier: ResearchDossier, name: str, excluded:
             when = f" ({f.date})" if f.date else ""
             caveat = {"mixed": " [sources disagree]", "thin": " [thin evidence]"}.get(f.confidence, "")
             answers = f" (question {', '.join(map(str, f.answers))})" if f.answers else ""
-            rows.append(f"[R{f.id}] {f.claim} — {f.outlet}{when}{caveat}{answers}")
+            checked = factcheck.writer_tag(factcheck.Check(**f.check)) if f.check else ""
+            rows.append(f"[R{f.id}] {f.claim} — {f.outlet}{when}{caveat}{answers}{checked}")
         parts.append(f"LIVE RESEARCH (web searches on {searched}; name the outlet when you use a finding):\n"
                      + "\n".join(rows))
         if dossier.summary:
