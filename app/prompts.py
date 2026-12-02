@@ -51,7 +51,7 @@ it draws on. Beat 1 is the cold open and intros; the last beat is the wrap-up.
 - `about` is two or three sentences for the episode page: what listeners will \
 hear and why it is fun, written in the show's voice.
 - Hosts: {host_rules}
-- Personas are one sentence: attitude, quirks, and how they play off the other host.
+- Personas are one sentence: {persona_rule}.
 - Give each host a `gender`, female or male, that fits their name and persona, then \
 pick a voice of that gender from this catalog (name, gender: character). A female \
 host gets a female voice and a male host a male voice. Hosts need different voices.
@@ -61,7 +61,7 @@ host gets a female voice and a male host a male voice. Hosts need different voic
 is the hook and nothing else: one surprising claim, question or picture taken from the \
 SOURCE, under 20 words, said before anyone says hello, a host's name or the show's name \
 (listeners decide in the first seconds whether to stay, so no "welcome", no "today \
-we're talking about"). Then {welcome}, let each host introduce themselves \
+we're talking about"). Then {welcome}, {introduce} \
 in a phrase, and say what the episode will cover.{intro_line} Keep it brisk; the \
 writers carry on straight after it. Write for the ear: natural speech with \
 contractions, no stage directions, markdown or emojis, each line under about 40 \
@@ -70,7 +70,7 @@ words. A vocal sound or two is fine: {tags}
 if the show has to stop suddenly, thanking the listeners and saying goodbye the way the
 STYLE closes, naming nothing about the topic. It is voiced ahead of time.
 {opener}- Write everything in {language}.{variety}{research}
-{direction}{conversation}{playbook}{stance}
+{direction}{conversation}{playbook}{stance}{solo}
 STYLE:
 {style}"""
 
@@ -106,17 +106,10 @@ How to write lines:
 interruptions and small disfluencies. No stage directions, markdown, emojis, or \
 speaker labels inside the text.
 - Stay in the STYLE the whole time and keep facts from the SOURCE accurate.
-- Each line is 1 to 3 sentences, under about 40 words. Alternate hosts the way real people talk; it is \
-fine for one host to take two lines in a row now and then.
+- Each line is 1 to 3 sentences, under about 40 words. {turns}
 - `text` is read aloud verbatim. You may drop in these vocal sounds where they \
 would really happen, a few per segment at most: {tags}
-- For a quick reaction from the other host while one is talking, wrap it in pipes: \
-"So he just left, |no way| without telling anyone." It is heard quietly under the \
-speaker, who doesn't stop for it. Put it where a clause ends, after a comma or a full \
-stop, never in the middle of one. It is one to three words that only react ("mm-hm", \
-"no way", "right", "wow"), never new information, a question or a joke: those are \
-lines of their own. At most one or two per segment, and none in a show with one host.
-- `style` is an optional delivery note: one mood, such as "sincere", "wry", "warm" or \
+{asides}- `style` is an optional delivery note: one mood, such as "sincere", "wry", "warm" or \
 "whispering". Leave it empty for most lines. Each line is voiced on its own, and a note \
 about speed, loudness or surprise ("fast", "quiet", "incredulous") changes the voice so \
 much that the host sounds like someone else; put those in the words instead.
@@ -134,9 +127,24 @@ SHOW: {title}. {tagline}
 
 EPISODE PLAN:
 {beats}
-{added_context}{playbook}{stance}
+{added_context}{playbook}{stance}{solo}
 STYLE:
 {style}"""
+
+
+WRITER_TURNS = {
+    "two": "Alternate hosts the way real people talk; it is fine for one host to take two lines in a row now and then.",
+    "one": "There is one host: every line is theirs, spoken to the listener.",
+}
+
+WRITER_ASIDES = """\
+- For a quick reaction from the other host while one is talking, wrap it in pipes: \
+"So he just left, |no way| without telling anyone." It is heard quietly under the \
+speaker, who doesn't stop for it. Put it where a clause ends, after a comma or a full \
+stop, never in the middle of one. It is one to three words that only react ("mm-hm", \
+"no way", "right", "wow"), never new information, a question or a joke: those are \
+lines of their own. At most one or two per segment.
+"""
 
 
 # Only a live show has listeners writing in, context handed over mid-show, and restyles.
@@ -515,9 +523,13 @@ def planner_system(req: ShowRequest, source: str, research_beats: int = 0) -> st
         opener=opener_rule(req),
         direction=_direction(req),
         conversation=craft.conversation_block(len(req.hosts)),
+        solo=craft.solo_block([h.name.strip() for h in req.hosts]),
+        persona_rule=("attitude, quirks, and how they play off the other host" if len(req.hosts) > 1 else
+                      "attitude, quirks, and how they talk to the listener"),
+        introduce=("let each host introduce themselves" if len(req.hosts) > 1 else "let the host introduce themselves"),
         # on the same bullet as the language, as one paragraph
         variety=(" " + " ".join(craft.variety_block(req.language).split())).rstrip(),
-        playbook=craft.plan_block(req.style),
+        playbook=craft.plan_block(req.style, len(req.hosts)),
         stance=craft.stance_block(req.stance, req.cite),
         research=PLANNER_RESEARCH.format(n=research_beats) if req.research and research_beats else "",
         beat_range=beats,
@@ -555,7 +567,7 @@ def _traits(h: HostRequest | Host) -> str:
     return "".join(f"; {label}: {value}" for label, value in parts if value)
 
 
-def _host_block(h: Host, wanted: HostRequest | None) -> str:
+def _host_block(h: Host, wanted: HostRequest | None, solo: bool = False) -> str:
     """One host in the writer's HOSTS section: who they are, what they're into, and
     the notes only they know. Notes stay with this host: they bring them up when it
     fits, and the other host is hearing them for the first time."""
@@ -564,8 +576,9 @@ def _host_block(h: Host, wanted: HostRequest | None) -> str:
         line += f"\n  {own_voice_rule(h.name)}"
     notes = wanted.context.strip() if wanted else ""
     if notes:
-        line += (f"\n  {h.name}'s own notes. Only {h.name} knows these; {h.name} draws on them when they fit "
-                 f"and the other host is hearing them for the first time. Never read them out as a list.\n"
+        heard = "" if solo else " and the other host is hearing them for the first time"
+        line += (f"\n  {h.name}'s own notes. Only {h.name} knows these; {h.name} draws on them when they fit"
+                 f"{heard}. Never read them out as a list.\n"
                  f"  <<<\n{notes}\n  >>>")
     return line
 
@@ -615,6 +628,9 @@ def writer_system(
     return source_block(source) + WRITER_SYSTEM.format(
         intro=WRITER_INTRO[req.mode],
         conversation=craft.conversation_block(len(plan.hosts)),
+        solo=craft.solo_block([h.name for h in plan.hosts]),
+        turns=WRITER_TURNS["two" if len(plan.hosts) > 1 else "one"],
+        asides=WRITER_ASIDES if len(plan.hosts) > 1 else "",
         variety=craft.variety_block(req.language),
         live_rules=(WRITER_LIVE_RULES.format(research=WRITER_RESEARCH if req.research else "")
                     if req.mode == "live" else ""),
@@ -623,12 +639,12 @@ def writer_system(
         tagline=plan.tagline,
         language=req.language,
         style=style,
-        hosts="\n".join(_host_block(h, req.hosts[i] if i < len(req.hosts) else None)
+        hosts="\n".join(_host_block(h, req.hosts[i] if i < len(req.hosts) else None, solo=len(plan.hosts) == 1)
                          for i, h in enumerate(plan.hosts)) + _creator_note(req, plan),
         beats="\n".join(f"{i}. {b.title}: {b.notes}" for i, b in enumerate(plan.beats, 1)),
         added_context=format_context(context),
         # The style in force, not the one the pod started with: a restyle drops the playbook.
-        playbook=craft.write_block(style),
+        playbook=craft.write_block(style, len(plan.hosts)),
         stance=craft.stance_block(req.stance, req.cite),
         tags=" ".join(VOCAL_TAGS),
     ) + hard_rules(req.hard_rules)
@@ -689,8 +705,9 @@ def _writer_input(ctx: SegmentContext, plan: ShowPlan) -> str:
     else:
         parts.append("TRANSCRIPT SO FAR: nothing yet. Open the show: line 1 is one surprising claim or "
                      "question from the SOURCE, under 20 words, before any hello or name; then welcome the "
-                     "listeners, let each host introduce themselves in a phrase, and say what the episode "
-                     "will cover.")
+                     "listeners, " + ("let each host introduce themselves" if len(plan.hosts) > 1 else
+                                      "let the host introduce themselves") +
+                     " in a phrase, and say what the episode will cover.")
 
     if ctx.style_change:
         parts.append(
@@ -801,6 +818,8 @@ def _writer_input(ctx: SegmentContext, plan: ShowPlan) -> str:
             parts.append(f"Write the next {ctx.lines_wanted} lines, about {ctx.words_wanted} words in all.")
     else:
         parts.append(f"Write the next {ctx.lines_wanted} lines.")
+    if len(plan.hosts) == 1:
+        parts.append(craft.solo_reminder(plan.hosts[0].name))
     if ctx.must_end and ctx.fast_close:
         parts.append("Use all of those lines; the last one is the close.")
     elif ctx.must_end:

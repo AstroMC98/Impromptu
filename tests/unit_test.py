@@ -502,6 +502,12 @@ def _runner(research: bool = False) -> ShowRunner:
     return runner
 
 
+def _plan_for(runner: ShowRunner, req: ShowRequest) -> ShowPlan:
+    """The fixture's plan, cast with the request's hosts (a template's two, say)."""
+    hosts = [Host(name=h.name or f"H{i}", persona=h.persona, voice=h.voice or "Kore") for i, h in enumerate(req.hosts)]
+    return runner.plan.model_copy(update={"hosts": hosts})
+
+
 def _draft(runner: ShowRunner, **kw) -> Draft:
     ctx, comments, context, hearts = runner._context()
     base = dict(segment=SegmentDraft(lines=[Line(speaker="A", text="hi")]), offered_comments=comments,
@@ -1602,7 +1608,7 @@ def _():
     assert w.startswith(head + prompts.WRITER_INTRO["recorded"]) and "Listener comments" not in w
     assert not re.search(r"\blive\b", w, re.IGNORECASE)
     assert w.index("SOURCE:") < w.index("HOSTS:") < w.index("EPISODE DIRECTION:\nCredit Ana's memo.")
-    assert "pre-recorded" in p and "EPISODE DIRECTION:\nCredit Ana's memo.\n\nSTYLE:" in p
+    assert "pre-recorded" in p and p.index("EPISODE DIRECTION:\nCredit Ana's memo.\n") < p.index("\nSTYLE:\n")
 
 
 @check("every template host and premade persona has a voice of their gender")
@@ -2152,20 +2158,48 @@ def _():
     r = _runner()
     for tid, book in craft.FORMAT_OF.items():
         req = ShowRequest(source="x", **template_request(tid))
-        p, w = prompts.planner_system(req, "SRC"), prompts.writer_system(req, r.plan, "SRC", req.style, [])
+        p, w = prompts.planner_system(req, "SRC"), prompts.writer_system(req, _plan_for(r, req), "SRC", req.style, [])
         assert craft.PLAYBOOKS[book]["plan"] in p and craft.PLAYBOOKS[book]["write"] in w, tid
         # after the plan and any added context, before the style: the cached prefix is untouched
         assert w.index("EPISODE PLAN:") < w.index("FORMAT PLAYBOOK") < w.index("\nSTYLE:\n"), tid
         assert p.index("FORMAT PLAYBOOK") < p.index("\nSTYLE:\n"), tid
-        assert "FORMAT PLAYBOOK" not in prompts.writer_system(req, r.plan, "SRC", "Smooth late-night FM radio.", [])
+        assert "FORMAT PLAYBOOK. How" not in prompts.writer_system(req, _plan_for(r, req), "SRC", "Smooth late-night FM radio.", [])
     assert set(craft.FORMAT_OF) <= set(TEMPLATES_BY_ID) and set(craft.FORMAT_OF.values()) <= set(craft.PLAYBOOKS)
     plain = ShowRequest(source="x", style="Two friends chatting.", hosts=[HostRequest()])
-    assert "FORMAT PLAYBOOK" not in prompts.planner_system(plain, "SRC") + prompts.writer_system(r.req, r.plan, "SRC", "STYLE", [])
+    assert "FORMAT PLAYBOOK. How" not in prompts.planner_system(plain, "SRC") + prompts.writer_system(r.req, r.plan, "SRC", "STYLE", [])
     assert craft.playbook(TEMPLATES_BY_ID["stage-talk"]["style"] + " And swear a lot.") is None
     # Playbooks teach the craft; they never name the shows and people they were learned from.
     text = " ".join(v for b in craft.PLAYBOOKS.values() for v in b.values()).lower()
     assert not re.search(r"\b(ted|tedx|fallon|tonight show|daily show|conan|manliness)\b", text)
     assert all(t["id"] in craft.FORMAT_OF or craft.playbook(t["style"]) is None for t in TEMPLATES)
+
+
+@check("a one-host pod is written for one voice, whatever its style says")
+def _():
+    from app import craft
+    from app.catalog import template_request
+    from app.models import Host
+    r = _runner()
+    for tid in ("idea-breakdown", "talk-show", "debate-night"):
+        t = template_request(tid)
+        solo_req = ShowRequest(source="x", **{**t, "hosts": t["hosts"][:1]})
+        solo_plan = r.plan.model_copy(update={"hosts": [Host(**{k: t["hosts"][0][k] for k in ("name", "persona", "voice")})]})
+        name = solo_plan.hosts[0].name
+        p = prompts.planner_system(solo_req, "SRC")
+        w = prompts.writer_system(solo_req, solo_plan, "SRC", solo_req.style, [])
+        for text in (p, w):
+            assert "ONE HOST." in text and f"exactly one host, {name}" in text, tid
+            assert "CONVERSATION. Two people" not in text and "FORMAT PLAYBOOK. How" not in text, tid
+            assert text.index("ONE HOST.") < text.index("\nSTYLE:\n"), tid
+        assert "|no way|" not in w and "Alternate hosts" not in w and "the other host" not in w, tid
+        assert "let each host introduce" not in p and "play off the other host" not in p, tid
+        assert f"{name} is the only host" in prompts.writer_input(r._context()[0], solo_plan)
+        # the same template with both hosts is unchanged
+        duo = ShowRequest(source="x", **t)
+        assert "ONE HOST." not in prompts.planner_system(duo, "SRC") + prompts.writer_system(duo, _plan_for(r, duo), "SRC", duo.style, [])
+    # a one-host format keeps its playbook
+    solo_pod = ShowRequest(source="x", **template_request("solo-pod"))
+    assert craft.PLAYBOOKS["solo"]["plan"] in prompts.planner_system(solo_pod, "SRC")
 
 
 @check("an interview-format pod writes longer segments")
@@ -2467,7 +2501,7 @@ def _():
     plain = prompts.writer_system(r.req, r.plan, "SRC", "calm", []) + prompts.planner_system(r.req, "SRC")
     assert "NOT EXPERTS" not in plain and "DON'T NAME SOURCES" not in plain and craft.stance_block("expert", True) == ""
     req = ShowRequest(source="x", stance="regular", cite=False, **template_request("idea-breakdown"))
-    w, p = prompts.writer_system(req, r.plan, "SRC", req.style, []), prompts.planner_system(req, "SRC")
+    w, p = prompts.writer_system(req, _plan_for(r, req), "SRC", req.style, []), prompts.planner_system(req, "SRC")
     for text in (w, p):
         # after the playbook, which it outranks, and before the style
         assert (text.index("FORMAT PLAYBOOK") < text.index("THE HOSTS ARE NOT EXPERTS")

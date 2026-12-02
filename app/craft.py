@@ -178,6 +178,31 @@ def conversation_block(hosts: int) -> str:
     return f"\n{CONVERSATION}\n" if hosts > 1 else ""
 
 
+# A show with one host. The STYLE a creator keeps after taking a host off (a template's, or
+# their own) often still describes two people ("a curious host and an expert", "a host and a
+# sidekick"), and without this the writers followed it: the one voice played both parts.
+SOLO = """ONE HOST. This show has exactly one host, {name}, alone at the mic, talking straight to the \
+listener. There is no co-host, guest, sidekick or second voice, and no one else ever speaks. \
+If the STYLE, the FORMAT PLAYBOOK or a persona describes two hosts, an interview, a debate \
+or a back-and-forth, {name} carries it alone: asks the questions out loud and answers them, \
+puts the other side's best case fairly and then their own, sets things up and lands them. \
+Never write dialogue, never have {name} talk to, answer, thank, hand over to or quote a \
+co-host, and never "we" meaning two hosts. This outranks the STYLE and the FORMAT PLAYBOOK \
+where they differ."""
+
+
+def solo_block(hosts: list[str]) -> str:
+    """The ONE HOST block for a show with a single host, or nothing."""
+    return f"\n{SOLO.format(name=hosts[0] or 'the host')}\n" if len(hosts) == 1 else ""
+
+
+def solo_reminder(name: str) -> str:
+    """Said beside each segment's instructions in a one-host show: a standing block alone lost to
+    a two-person STYLE before (see stance_reminder)."""
+    return (f"Remember: {name} is the only host. Every line is {name} talking to the listener; no dialogue, "
+            "no co-host, nobody else speaks.")
+
+
 # Notes that move a voice so far it is heard as another person. Measured on two voices, one
 # sentence, two takes each: "incredulous" raised the pitch 37% and 55%, "quiet, deliberate"
 # and "serious" lowered it 11% to 18%, "fast, building" and "brisk" raised it 8% to 25%, and a
@@ -466,6 +491,10 @@ a mistake.
     },
 }
 
+# Playbooks written for two people talking: a one-host show skips them (they'd have the
+# host interview themselves) and follows the ONE HOST block instead.
+TWO_HOST_FORMATS = frozenset({"interview", "talkshow"})
+
 # Which playbook a starter template follows. Templates not listed have none yet: there is
 # no reference material behind them.
 FORMAT_OF = {
@@ -484,6 +513,7 @@ FORMAT_OF = {
 SEGMENT_SECONDS = {"interview": 40.0}
 
 _BY_STYLE = {TEMPLATES_BY_ID[t]["style"].strip(): PLAYBOOKS[p] for t, p in FORMAT_OF.items()}
+_TWO_HOST_STYLES = frozenset(TEMPLATES_BY_ID[t]["style"].strip() for t, p in FORMAT_OF.items() if p in TWO_HOST_FORMATS)
 _SECONDS_BY_STYLE = {TEMPLATES_BY_ID[t]["style"].strip(): SEGMENT_SECONDS[p]
                      for t, p in FORMAT_OF.items() if p in SEGMENT_SECONDS}
 
@@ -498,9 +528,16 @@ def playbook(style: str) -> dict[str, str] | None:
     return _BY_STYLE.get((style or "").strip())
 
 
-def plan_block(style: str) -> str:
+def _book_for(style: str, hosts: int) -> dict[str, str] | None:
+    """The playbook to follow: none when a two-person format has only one host."""
+    if hosts < 2 and (style or "").strip() in _TWO_HOST_STYLES:
+        return None
+    return playbook(style)
+
+
+def plan_block(style: str, hosts: int = 2) -> str:
     """The planner's FORMAT PLAYBOOK block, or nothing."""
-    book = playbook(style)
+    book = _book_for(style, hosts)
     if not book:
         return ""
     return ("\nFORMAT PLAYBOOK. How the best episodes of this format are built, drawn from studying real "
@@ -508,9 +545,9 @@ def plan_block(style: str) -> str:
             f"{book['plan']}\n")
 
 
-def write_block(style: str) -> str:
+def write_block(style: str, hosts: int = 2) -> str:
     """The writers' FORMAT PLAYBOOK block (the format's craft, then DELIVERY), or nothing."""
-    book = playbook(style)
+    book = _book_for(style, hosts)
     if not book:
         return ""
     return ("\nFORMAT PLAYBOOK. How the best episodes of this format sound and hold a listener, drawn from "
