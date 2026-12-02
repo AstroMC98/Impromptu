@@ -2202,6 +2202,28 @@ def _():
     assert craft.PLAYBOOKS["solo"]["plan"] in prompts.planner_system(solo_pod, "SRC")
 
 
+@check("a two-host pod is a conversation, even in a format for one speaker")
+def _():
+    from app import craft
+    from app.catalog import TEMPLATES_BY_ID, template_request
+    r = _runner()
+    second = {k: TEMPLATES_BY_ID["couple-chat"]["hosts"][1][k] for k in ("name", "voice", "gender", "persona")}
+    for tid in ("solo-pod", "stage-talk", "inspirational", "science-deep-dive"):
+        t = template_request(tid)
+        duo = ShowRequest(source="x", **{**t, "hosts": t["hosts"] + [second]})
+        plan = _plan_for(r, duo)
+        a, b = (h.name for h in plan.hosts)
+        p, w = prompts.planner_system(duo, "SRC"), prompts.writer_system(duo, plan, "SRC", duo.style, [])
+        for text in (p, w):
+            assert f"two hosts, {a} and {b}" in text and "CONVERSATION. Two people" in text, tid
+            assert "FORMAT PLAYBOOK. How" not in text and "ONE HOST." not in text, tid
+            assert text.index("TWO HOSTS.") < text.index("\nSTYLE:\n"), tid
+        # the format as designed, with its one host, keeps its playbook
+        solo = ShowRequest(source="x", **t)
+        book = craft.PLAYBOOKS[craft.FORMAT_OF[tid]]["plan"]
+        assert book in prompts.planner_system(solo, "SRC") and "TWO HOSTS." not in prompts.planner_system(solo, "SRC")
+
+
 @check("an interview-format pod writes longer segments")
 def _():
     from app.catalog import template_request
