@@ -45,7 +45,7 @@ from defusedxml.ElementTree import fromstring as parse_xml
 
 from .sources import (
     BOT_NAME, FETCH_TIMEOUT, MAX_REDIRECTS, SourceError, _check_public, _read_capped, html_to_text, pdf_to_text,
-    user_agent,
+    tls, user_agent,
 )
 
 MAX_WATCHES = 20          # per listener
@@ -287,7 +287,8 @@ class Fetcher:
         current = url.strip()
         sent = {"User-Agent": user_agent(self.contact), **headers}
         try:
-            async with httpx.AsyncClient(follow_redirects=False, timeout=FETCH_TIMEOUT, transport=self.transport) as client:
+            async with httpx.AsyncClient(follow_redirects=False, timeout=FETCH_TIMEOUT, transport=self.transport,
+                                         verify=tls()) as client:
                 for _ in range(MAX_REDIRECTS + 1):
                     await _check_public(current)
                     await self._space(urlsplit(current).hostname or "")

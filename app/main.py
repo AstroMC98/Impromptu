@@ -134,7 +134,7 @@ from pydantic import BaseModel, Field, ValidationError
 from starlette.requests import HTTPConnection
 from fastapi.staticfiles import StaticFiles
 
-from . import feedback
+from . import feedback, sources
 from . import ingest as ingest_mod
 from . import memo as memo_mod
 from . import memory
@@ -221,6 +221,7 @@ def gemini_or_none() -> Gemini | None:
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
+    await asyncio.to_thread(sources.tls)      # the fetchers' TLS context, built once and off the event loop
     stale = await store.mark_interrupted(set())
     if stale:
         log.info("marked %d shows that were live before a restart as interrupted", stale)

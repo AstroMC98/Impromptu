@@ -6,16 +6,19 @@ only public addresses (checked again on every redirect), a size cap and a timeou
 from __future__ import annotations
 
 import asyncio
+import functools
 import io
 import ipaddress
 import json
 import re
 import socket
+import ssl
 import zipfile
 from dataclasses import dataclass
 from html.parser import HTMLParser
 from urllib.parse import urljoin, urlsplit
 
+import certifi
 import httpx
 from pypdf import PdfReader
 
@@ -220,6 +223,14 @@ async def _read_capped(res: httpx.Response, cut_at: int | None = None) -> bytes:
     return bytes(body)
 
 
+@functools.cache
+def tls() -> ssl.SSLContext:
+    """One TLS context for every fetch. Building one loads the whole certificate bundle
+    (about half a second of CPU, on the event loop): a new client per page did that for
+    every page, so six cited pages stalled a live show's audio for seconds."""
+    return ssl.create_default_context(cafile=certifi.where())
+
+
 def user_agent(contact: str) -> str:
     about = "reads pages listeners share with a live podcast"
     return f"{BOT_NAME} (+{contact}; {about})" if contact else f"{BOT_NAME} ({about})"
@@ -244,7 +255,7 @@ async def fetch(
     current = url.strip()
     headers = {"User-Agent": user_agent(contact)}
     try:
-        async with httpx.AsyncClient(follow_redirects=False, timeout=timeout, transport=transport) as client:
+        async with httpx.AsyncClient(follow_redirects=False, timeout=timeout, transport=transport, verify=tls()) as client:
             for _ in range(MAX_REDIRECTS + 1):
                 await _check_public(current)
                 async with client.stream("GET", current, headers=headers) as res:
