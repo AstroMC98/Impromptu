@@ -191,9 +191,25 @@ co-host, and never "we" meaning two hosts. This outranks the STYLE and the FORMA
 where they differ."""
 
 
-def solo_block(hosts: list[str]) -> str:
-    """The ONE HOST block for a show with a single host, or nothing."""
-    return f"\n{SOLO.format(name=hosts[0] or 'the host')}\n" if len(hosts) == 1 else ""
+# A show with two hosts. The mirror case: a second host added to a one-person format (a solo
+# podcast, a stage talk, a keynote, a solo explainer) kept a STYLE that says "one host alone
+# at the mic, no co-host", which fought the CONVERSATION block.
+DUO = """\
+TWO HOSTS. This show has two hosts, {a} and {b}, and both speak in every beat. If the STYLE \
+or a persona describes one speaker alone (a solo podcast, a talk, a keynote, a lecture, \
+"no co-host"), keep its subject, tone, structure and devices, but share them between the \
+two as a conversation: one can carry a story or an explanation while the other asks, \
+pushes back and adds their own. Neither is ever a silent guest. This outranks the STYLE \
+where they differ."""
+
+
+def cast_block(hosts: list[str]) -> str:
+    """The ONE HOST or TWO HOSTS block: what the STYLE is to make of the host count."""
+    if len(hosts) == 1:
+        return f"\n{SOLO.format(name=hosts[0] or 'the host')}\n"
+    if len(hosts) == 2:
+        return f"\n{DUO.format(a=hosts[0] or 'the first host', b=hosts[1] or 'the second host')}\n"
+    return ""
 
 
 def solo_reminder(name: str) -> str:
@@ -492,8 +508,10 @@ a mistake.
 }
 
 # Playbooks written for two people talking: a one-host show skips them (they'd have the
-# host interview themselves) and follows the ONE HOST block instead.
+# host interview themselves) and follows the ONE HOST block instead. And the reverse: the
+# playbooks for one speaker alone, which a two-host show skips for CONVERSATION.
 TWO_HOST_FORMATS = frozenset({"interview", "talkshow"})
+ONE_HOST_FORMATS = frozenset({"talk", "solo", "explainer"})
 
 # Which playbook a starter template follows. Templates not listed have none yet: there is
 # no reference material behind them.
@@ -514,6 +532,7 @@ SEGMENT_SECONDS = {"interview": 40.0}
 
 _BY_STYLE = {TEMPLATES_BY_ID[t]["style"].strip(): PLAYBOOKS[p] for t, p in FORMAT_OF.items()}
 _TWO_HOST_STYLES = frozenset(TEMPLATES_BY_ID[t]["style"].strip() for t, p in FORMAT_OF.items() if p in TWO_HOST_FORMATS)
+_ONE_HOST_STYLES = frozenset(TEMPLATES_BY_ID[t]["style"].strip() for t, p in FORMAT_OF.items() if p in ONE_HOST_FORMATS)
 _SECONDS_BY_STYLE = {TEMPLATES_BY_ID[t]["style"].strip(): SEGMENT_SECONDS[p]
                      for t, p in FORMAT_OF.items() if p in SEGMENT_SECONDS}
 
@@ -529,8 +548,9 @@ def playbook(style: str) -> dict[str, str] | None:
 
 
 def _book_for(style: str, hosts: int) -> dict[str, str] | None:
-    """The playbook to follow: none when a two-person format has only one host."""
-    if hosts < 2 and (style or "").strip() in _TWO_HOST_STYLES:
+    """The playbook to follow: none when the format is written for a different number of hosts."""
+    style = (style or "").strip()
+    if (hosts < 2 and style in _TWO_HOST_STYLES) or (hosts > 1 and style in _ONE_HOST_STYLES):
         return None
     return playbook(style)
 

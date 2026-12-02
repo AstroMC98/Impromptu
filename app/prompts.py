@@ -70,7 +70,7 @@ words. A vocal sound or two is fine: {tags}
 if the show has to stop suddenly, thanking the listeners and saying goodbye the way the
 STYLE closes, naming nothing about the topic. It is voiced ahead of time.
 {opener}- Write everything in {language}.{variety}{research}
-{direction}{conversation}{playbook}{stance}{solo}
+{direction}{conversation}{playbook}{stance}{cast}
 STYLE:
 {style}"""
 
@@ -127,7 +127,7 @@ SHOW: {title}. {tagline}
 
 EPISODE PLAN:
 {beats}
-{added_context}{playbook}{stance}{solo}
+{added_context}{playbook}{stance}{cast}
 STYLE:
 {style}"""
 
@@ -523,7 +523,7 @@ def planner_system(req: ShowRequest, source: str, research_beats: int = 0) -> st
         opener=opener_rule(req),
         direction=_direction(req),
         conversation=craft.conversation_block(len(req.hosts)),
-        solo=craft.solo_block([h.name.strip() for h in req.hosts]),
+        cast=craft.cast_block([h.name.strip() for h in req.hosts]),
         persona_rule=("attitude, quirks, and how they play off the other host" if len(req.hosts) > 1 else
                       "attitude, quirks, and how they talk to the listener"),
         introduce=("let each host introduce themselves" if len(req.hosts) > 1 else "let the host introduce themselves"),
@@ -628,7 +628,7 @@ def writer_system(
     return source_block(source) + WRITER_SYSTEM.format(
         intro=WRITER_INTRO[req.mode],
         conversation=craft.conversation_block(len(plan.hosts)),
-        solo=craft.solo_block([h.name for h in plan.hosts]),
+        cast=craft.cast_block([h.name for h in plan.hosts]),
         turns=WRITER_TURNS["two" if len(plan.hosts) > 1 else "one"],
         asides=WRITER_ASIDES if len(plan.hosts) > 1 else "",
         variety=craft.variety_block(req.language),
