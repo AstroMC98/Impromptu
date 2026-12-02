@@ -13,7 +13,7 @@ import logging
 import re
 import time
 from contextlib import asynccontextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import AsyncIterator
 from urllib.parse import urlsplit
 
@@ -401,8 +401,11 @@ class Gemini:
         text = (interaction.output_text or "").strip()
         if not text:
             raise ModelOutputError("the lookup came back empty")
-        queries, sources, suggestions = grounding(interaction.model_dump(mode="json"))
-        return Lookup(text=text[:2000], sources=sources[:8], queries=queries[:6], suggestions=suggestions)
+        dump = interaction.model_dump(mode="json")
+        queries, sources, suggestions = grounding(dump)
+        cited = [c for c in citations(dump, text) if c["start"] < 2000]
+        return Lookup(text=text[:2000], sources=sources[:8], queries=queries[:6], suggestions=suggestions,
+                      citations=cited)
 
     # ---- images -------------------------------------------------------------
 
@@ -810,6 +813,34 @@ class Lookup:
     sources: list[dict]        # {title, url, domain}
     queries: list[str]
     suggestions: list[str]     # Google's Search Suggestions (HTML), at most 5
+    # Which part of `text` each page backs: {url, start, end} (character offsets). The
+    # figure check looks for a sentence's numbers on the pages cited for that sentence.
+    citations: list[dict] = field(default_factory=list)
+
+
+def citations(interaction: dict, text: str) -> list[dict]:
+    """Where in `text` (the answer, stripped) each cited page is credited, from the url_citation
+    annotations. Their offsets are bytes into each text item of the answer; they come back as
+    character offsets into `text`. [] when the answer's items don't add up to `text`."""
+    items = [item for step in interaction.get("steps") or [] if step.get("type") == "model_output"
+             for item in step.get("content") or [] if item.get("type") == "text"]
+    whole = "".join(item.get("text") or "" for item in items)
+    lead = len(whole) - len(whole.lstrip())
+    if not items or whole.strip() != text:
+        return []
+    out, base = [], 0
+    for item in items:
+        raw = (item.get("text") or "").encode()
+        for note in item.get("annotations") or []:
+            start, end, url = note.get("start_index"), note.get("end_index"), note.get("url") or ""
+            if note.get("type") != "url_citation" or not url or start is None or end is None or not 0 <= start < end:
+                continue
+            a = base + len(raw[:start].decode(errors="ignore")) - lead
+            b = base + len(raw[:end].decode(errors="ignore")) - lead
+            if b > 0:
+                out.append({"url": url, "start": max(a, 0), "end": b})
+        base += len(raw.decode(errors="ignore"))
+    return out
 
 
 def grounding(interaction: dict) -> tuple[list[str], list[dict], list[str]]:

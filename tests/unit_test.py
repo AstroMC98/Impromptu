@@ -4221,17 +4221,17 @@ async def _():
     r = _runner(research=True)
     r.gemini = ResearchDesk()                       # "Zion Williamson averaged 24 points." citing espn.com
     r.settings = Settings(figure_check=True)
-    real = fc.read_pages
+    real = fc.read_page
     zion = ("https://espn.com/z", "https://www.espn.com/nba/zion", "Zion stats")
     pages = {"ok": [fc.page_from_text(*zion, "Williamson is averaging 24.3 points per game this season.")],
              "near": [fc.page_from_text(*zion, "Williamson is averaging 21.7 points per game.")],
              "unread": [fc.Page(asked="https://espn.com/z", error="too slow")]}
     try:
         for case, want in (("ok", "found"), ("near", "near"), ("unread", "unread")):
-            async def fake_read(urls, case=case, **kw):
-                assert urls == ["https://espn.com/z"], urls
-                return pages[case]
-            fc.read_pages = fake_read
+            async def fake_read(url, case=case, **kw):
+                assert url == "https://espn.com/z", url
+                return pages[case][0]
+            fc.read_page = fake_read
             c, _ = r.add_comment("Jo", f"Zion's numbers? ({case})", "listener")
             r._start_research("Zion Williamson points", comment=c)
             await asyncio.gather(*list(r._research_tasks))
@@ -4247,12 +4247,58 @@ async def _():
                 assert "couldn't be opened" in x.text
             assert "text" not in x.public() and x.public()["checks"]     # listeners see the check, not the brief
     finally:
-        fc.read_pages = real
+        fc.read_page = real
     r.settings = Settings(figure_check=False)
     c, _ = r.add_comment("Jo", "And now?", "listener")
     r._start_research("Zion again", comment=c)
     await asyncio.gather(*list(r._research_tasks))
     assert r.context[c.research_id].checks == [] and "FIGURE CHECK" not in r.context[c.research_id].text
+
+
+@check("figure check: a sentence is checked on the pages cited for it, and the check stops once every figure is found")
+async def _():
+    from app import factcheck as fc
+    from app.llm import citations
+    # Gemini's citations are byte offsets into each text item of the answer; they come back
+    # as character offsets into the stripped brief ("€" is three bytes)
+    raw = " Sales hit €17.1 million. China rose 40%."
+    text = raw.strip()
+    b = raw.encode()
+    first, second = b.index(b"Sales"), b.index(b"China")
+    dump = {"steps": [{"type": "model_output", "content": [{"type": "text", "text": raw, "annotations": [
+        {"type": "url_citation", "url": "https://g/a", "start_index": first, "end_index": b.index(b" China")},
+        {"type": "url_citation", "url": "https://g/b", "start_index": second, "end_index": len(b)}]}]}]}
+    got = citations(dump, text)
+    assert [(c["url"], text[c["start"]:c["end"]]) for c in got] == [
+        ("https://g/a", "Sales hit €17.1 million."), ("https://g/b", "China rose 40%.")], got
+    assert citations(dump, "something else") == []
+    assert [s for s, _, _ in fc.claim_spans(text)] == ["Sales hit €17.1 million.", "China rose 40%."]
+
+    pages = {"https://g/a": fc.page_from_text("https://g/a", "https://a.example/x", "A", "Sales reached 17.1 million."),
+             "https://g/b": fc.page_from_text("https://g/b", "https://b.example/y", "B", "Chinese sales rose 40 percent."),
+             "https://g/slow": fc.page_from_text("https://g/slow", "https://slow.example/", "S", "Nothing.")}
+    real = fc.read_page
+
+    async def fake_read(url, **kw):
+        await asyncio.sleep(2 if "slow" in url else 0.01)
+        return pages[url]
+    fc.read_page = fake_read
+    try:
+        sources = [{"url": u, "domain": "g"} for u in pages]
+        t = time.monotonic()
+        checks = await fc.check_brief(text, sources, citations=got, timeout=6.0)
+        assert time.monotonic() - t < 1.0                        # didn't wait for the slow page
+        assert [(c.status, c.domain) for c in checks] == [("found", "a.example"), ("found", "b.example")]
+        assert sources[0]["url"] == "https://a.example/x" and sources[2]["url"] == "https://g/slow"
+        # strict: a sentence's figure on a page it doesn't cite is a near miss
+        swapped = [{**c, "url": {"https://g/a": "https://g/b", "https://g/b": "https://g/a"}[c["url"]]} for c in got]
+        checks = await fc.check_brief(text, [{"url": u} for u in pages], citations=swapped, timeout=6.0)
+        assert [c.status for c in checks] == ["near", "near"]
+        # without citations, any page of the lookup will do
+        checks = await fc.check_brief(text, [{"url": u} for u in pages], timeout=6.0)
+        assert [c.status for c in checks] == ["found", "found"]
+    finally:
+        fc.read_page = real
 
 
 def main() -> int:

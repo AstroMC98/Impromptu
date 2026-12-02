@@ -167,20 +167,6 @@ async def read_page(url: str, *, contact: str = "", timeout: float = 8.0, transp
         return Page(asked=url, error=str(exc)[:160] or type(exc).__name__)
 
 
-async def read_pages(urls: list[str], *, contact: str = "", timeout: float = 8.0, transport=None) -> list[Page]:
-    """Open the cited pages at once. A hard deadline: whatever isn't read after `timeout`
-    seconds is left behind as too slow (cancelling a download midway isn't instant, so
-    waiting for each page to give up could run seconds over)."""
-    urls = list(dict.fromkeys(u for u in urls if u))
-    if not urls:
-        return []
-    tasks = [asyncio.ensure_future(read_page(u, contact=contact, timeout=timeout, transport=transport)) for u in urls]
-    done, pending = await asyncio.wait(tasks, timeout=timeout + 0.25)
-    for t in pending:
-        t.cancel()
-    return [t.result() if t in done else Page(asked=u, error="too slow") for t, u in zip(tasks, urls)]
-
-
 @dataclass
 class Check:
     status: Status
@@ -239,8 +225,73 @@ def _trim(quote: str) -> str:
 
 def claim_sentences(text: str) -> list[str]:
     """A research brief's sentences that carry a figure to check."""
-    parts = [" ".join(s.split()) for s in re.split(r"(?<=[.!?])\s+", text)]
-    return [s for s in parts if s and figures(s)]
+    return [c for c, _, _ in claim_spans(text)]
+
+
+def claim_spans(text: str) -> list[tuple[str, int, int]]:
+    """Each sentence of a brief that carries a figure, with where it sits in the text."""
+    out, start = [], 0
+    for m in re.finditer(r"(?<=[.!?])\s+|$", text):
+        part = text[start:m.start()]
+        sentence = " ".join(part.split())
+        if sentence and figures(sentence):
+            lead = len(part) - len(part.lstrip())
+            out.append((sentence, start + lead, m.start()))
+        start = m.end()
+        if m.end() >= len(text):
+            break
+    return out
+
+
+@dataclass
+class Claim:
+    text: str
+    outlet: str = ""
+    urls: frozenset[str] | None = None     # the pages cited for it; None = any page looked up
+
+
+async def check_claims(claims: list[Claim], urls: list[str], *, contact: str = "", timeout: float = 8.0,
+                       stop_early: bool = True, transport=None) -> tuple[list[Check], list[Page]]:
+    """Open the pages at once and check each claim against its own cited pages as they come
+    in. With `stop_early`, finish as soon as every figure is found instead of waiting for the
+    slowest page; either way nothing waits past `timeout` (a hard deadline: cancelling a
+    download midway isn't instant). Returns the checks and every page, read or not."""
+    urls = list(dict.fromkeys(u for u in urls if u))
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + timeout + 0.25
+    tasks = {asyncio.ensure_future(read_page(u, contact=contact, timeout=timeout, transport=transport)): u
+             for u in urls}
+    pages: dict[str, Page] = {}
+
+    def check(c: Claim) -> Check:
+        mine = [p for u, p in pages.items() if c.urls is None or u in c.urls]
+        return check_claim(c.text, mine, c.outlet)
+    def settled(c: Claim, result: Check) -> bool:
+        """Nothing still loading could change it: found, nothing to check, or all its pages are in."""
+        return result.status in ("found", "none") or all(u in pages for u in (c.urls or urls))
+
+    checks = [check(c) for c in claims]
+    pending = set(tasks)
+    while pending:
+        if stop_early and all(settled(c, r) for c, r in zip(claims, checks)):
+            break
+        left = deadline - loop.time()
+        if left <= 0:
+            break
+        done, pending = await asyncio.wait(pending, timeout=left, return_when=asyncio.FIRST_COMPLETED)
+        for t in done:
+            pages[tasks[t]] = t.result()
+        # only what a new page could change: a claim already found stays found
+        checks = [old if old.status in ("found", "none") else check(c) for c, old in zip(claims, checks)]
+    for t in pending:
+        t.cancel()
+    left_behind = [Page(asked=tasks[t], error="too slow" if not stop_early else "not needed") for t in pending]
+    return checks, list(pages.values()) + left_behind
+
+
+def _real_addresses(pages: list[Page]) -> dict[str, Page]:
+    """The pages that were read, by the link that was cited (often a Google redirect)."""
+    return {p.asked: p for p in pages if p.read and p.url}
 
 
 # ---- what the writers are told ---------------------------------------------------------------
@@ -293,39 +344,45 @@ def log_misses(where: str, checks: list[Check]) -> None:
 async def check_dossier(dossier, *, contact: str = "", timeout: float = 8.0, transport=None) -> dict[str, int]:
     """A voice memo's research (models.ResearchDossier), in place: each finding gets its
     check, and each source the page's real address and title once it was opened (the
-    cited links are Google redirects that stop working after a while)."""
+    cited links are Google redirects that stop working after a while). A memo isn't
+    waiting on air, so every page is read: the show notes then link to all of them."""
     if not any(figures(f.claim) for f in dossier.findings):
         return tally([])
-    pages = await read_pages([s.url for s in dossier.sources], contact=contact, timeout=timeout, transport=transport)
-    by_asked = {p.asked: p for p in pages}
+    claims = [Claim(f.claim, f.outlet) for f in dossier.findings]
+    checks, pages = await check_claims(claims, [s.url for s in dossier.sources], contact=contact, timeout=timeout,
+                                       stop_early=False, transport=transport)
+    real = _real_addresses(pages)
     for src in dossier.sources:
-        page = by_asked.get(src.url)
-        if page is not None and page.read and page.url:
-            src.url, src.domain = page.url, page.domain or src.domain
-            src.title = page.title or src.title
-    checks = []
-    for f in dossier.findings:
-        c = check_claim(f.claim, pages, f.outlet)
+        page = real.get(src.url)
+        if page is not None:
+            src.url, src.domain, src.title = page.url, page.domain or src.domain, page.title or src.title
+    for f, c in zip(dossier.findings, checks):
         f.check = c.public()
-        checks.append(c)
     log_misses("memo", checks)
     return tally(checks)
 
 
-async def check_brief(text: str, sources: list[dict], *, contact: str = "", timeout: float = 4.0,
-                      transport=None) -> list[Check]:
-    """A live lookup's brief: each sentence with a figure, looked for on the pages it cites."""
-    claims = claim_sentences(text)
-    if not claims or not sources:
-        return [Check("unread", claim=c, figures=[f.text for f in figures(c)]) for c in claims] if claims else []
-    pages = await read_pages([s.get("url", "") for s in sources], contact=contact, timeout=timeout,
-                             transport=transport)
-    by_asked = {p.asked: p for p in pages}
-    for src in sources:           # the real address, once opened (the cited links are redirects)
-        page = by_asked.get(src.get("url", ""))
-        if page is not None and page.read and page.url:
+async def check_brief(text: str, sources: list[dict], *, citations: list[dict] | None = None, contact: str = "",
+                      timeout: float = 6.0, transport=None) -> list[Check]:
+    """A live lookup's brief: each sentence with a figure, looked for on the pages cited for
+    that sentence (any of the lookup's pages when the answer didn't say). Done as soon as
+    every figure is found: the hosts are waiting."""
+    spans = claim_spans(text)
+    if not spans:
+        return []
+    claims = []
+    for sentence, start, end in spans:
+        cited = frozenset(c["url"] for c in citations or [] if c["start"] < end and c["end"] > start)
+        claims.append(Claim(sentence, urls=cited or None))
+    if not sources:
+        return [Check("unread", claim=c.text, figures=[f.text for f in figures(c.text)]) for c in claims]
+    checks, pages = await check_claims(claims, [s.get("url", "") for s in sources], contact=contact,
+                                       timeout=timeout, transport=transport)
+    real = _real_addresses(pages)
+    for src in sources:
+        page = real.get(src.get("url", ""))
+        if page is not None:
             src.update(url=page.url, domain=page.domain or src.get("domain", ""), title=page.title or src.get("title", ""))
-    checks = [check_claim(c, pages) for c in claims]
     checks = [c for c in checks if c.status != "none"]
     log_misses("live", checks)
     return checks

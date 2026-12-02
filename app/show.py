@@ -1534,7 +1534,8 @@ class ShowRunner:
             return []
         started = time.monotonic()
         try:
-            checks = await factcheck.check_brief(found.text, found.sources, contact=self.settings.public_url,
+            checks = await factcheck.check_brief(found.text, found.sources, citations=found.citations,
+                                                 contact=self.settings.public_url,
                                                  timeout=self.settings.figure_check_live_seconds)
         except asyncio.CancelledError:
             raise
