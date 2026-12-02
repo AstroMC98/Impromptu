@@ -12,6 +12,7 @@ import json
 import re
 import socket
 import zipfile
+from dataclasses import dataclass
 from html.parser import HTMLParser
 from urllib.parse import urljoin, urlsplit
 
@@ -204,13 +205,16 @@ def _is_ip(host: str) -> bool:
         return False
 
 
-async def _read_capped(res: httpx.Response) -> bytes:
+async def _read_capped(res: httpx.Response, cut_at: int | None = None) -> bytes:
+    """The body, refused over MAX_FETCH_BYTES; or, with `cut_at`, cut at that many bytes."""
     declared = res.headers.get("content-length")
-    if declared and declared.isdigit() and int(declared) > MAX_FETCH_BYTES:
+    if cut_at is None and declared and declared.isdigit() and int(declared) > MAX_FETCH_BYTES:
         raise SourceError("That page is over 5 MB.")
     body = bytearray()
     async for chunk in res.aiter_bytes():
         body += chunk
+        if cut_at is not None and len(body) >= cut_at:
+            return bytes(body[:cut_at])
         if len(body) > MAX_FETCH_BYTES:
             raise SourceError("That page is over 5 MB.")
     return bytes(body)
@@ -221,16 +225,26 @@ def user_agent(contact: str) -> str:
     return f"{BOT_NAME} (+{contact}; {about})" if contact else f"{BOT_NAME} ({about})"
 
 
-async def url_to_text(
+@dataclass
+class Fetched:
+    """A page or file as it came back: where the redirects ended, and its raw body."""
+    url: str
+    content_type: str
+    charset: str
+    body: bytes
+
+
+async def fetch(
     url: str, *, contact: str = "", transport: httpx.AsyncBaseTransport | None = None,
-) -> tuple[str, str]:
-    """Fetch a page or PDF and return (title, text). Redirects are followed by hand
-    so every hop is checked against private addresses. `contact` is this app's own
-    address, sent in the User-Agent."""
+    timeout: float = FETCH_TIMEOUT, max_bytes: int | None = None,
+) -> Fetched:
+    """Fetch a link. Redirects are followed by hand so every hop is checked against
+    private addresses. `contact` is this app's own address, sent in the User-Agent.
+    `max_bytes` reads only the start of a big page instead of refusing it."""
     current = url.strip()
     headers = {"User-Agent": user_agent(contact)}
     try:
-        async with httpx.AsyncClient(follow_redirects=False, timeout=FETCH_TIMEOUT, transport=transport) as client:
+        async with httpx.AsyncClient(follow_redirects=False, timeout=timeout, transport=transport) as client:
             for _ in range(MAX_REDIRECTS + 1):
                 await _check_public(current)
                 async with client.stream("GET", current, headers=headers) as res:
@@ -238,19 +252,28 @@ async def url_to_text(
                         current = urljoin(current, res.headers["location"])
                         continue
                     res.raise_for_status()
-                    body = await _read_capped(res)
-                    ctype = res.headers.get("content-type", "")
-                    charset = res.charset_encoding or "utf-8"
-                    break
-            else:
-                raise SourceError("That link redirects too many times.")
+                    body = await _read_capped(res, max_bytes)
+                    return Fetched(current, res.headers.get("content-type", ""), res.charset_encoding or "utf-8", body)
+            raise SourceError("That link redirects too many times.")
     except httpx.HTTPError as exc:
         raise SourceError(f"Couldn't fetch {url}: {exc}") from exc
 
+
+def fetched_to_text(page: Fetched) -> tuple[str, str]:
+    """(title, text) of a fetched page or PDF. CPU-bound for a big PDF: off the event loop
+    when a live show is running."""
+    ctype, current, body = page.content_type, page.url, page.body
     if "pdf" in ctype or current.lower().endswith(".pdf") or body.startswith(b"%PDF"):
         return current, pdf_to_text(body)
-    text = body.decode(charset, errors="ignore")
+    text = body.decode(page.charset, errors="ignore")
     if "html" in ctype or "<html" in text[:500].lower():
         title, extracted = html_to_text(text)
         return title or current, extracted
     return current, _tidy(text)
+
+
+async def url_to_text(
+    url: str, *, contact: str = "", transport: httpx.AsyncBaseTransport | None = None,
+) -> tuple[str, str]:
+    """Fetch a page or PDF and return (title, text)."""
+    return fetched_to_text(await fetch(url, contact=contact, transport=transport))
