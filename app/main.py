@@ -1674,6 +1674,31 @@ async def admin_users(request: Request, q: str = "") -> dict:
     ]}
 
 
+@app.get("/api/admin/figure-checks")
+async def admin_figure_checks(request: Request) -> dict:
+    """The figure check across recent pods (app/factcheck.py): how often research's
+    figures were on the pages it cited, and the near misses, newest first."""
+    await require_admin(request)
+    shows = await store.list_shows(limit=300)
+    tally = {"found": 0, "near": 0, "unread": 0}
+    misses = []
+    for doc in shows:
+        checks = list(doc.get("figure_checks") or [])
+        for f in (doc.get("research") or {}).get("findings") or []:
+            if f.get("check"):
+                checks.append({**f["check"], "claim": f.get("claim", ""), "outlet": f.get("outlet", "")})
+        when = doc.get("ended_at") or doc.get("created_at") or 0
+        for c in checks:
+            status = c.get("status")
+            if status in tally:
+                tally[status] += 1
+            if status == "near":
+                misses.append({"show_id": doc.get("id"), "title": doc.get("title", ""), "when": when,
+                               **{k: c.get(k) for k in ("claim", "outlet", "missing", "quote", "domain", "url")}})
+    misses.sort(key=lambda m: m["when"] or 0, reverse=True)
+    return {"pods": len(shows), "tally": tally, "misses": misses[:60]}
+
+
 @app.post("/api/admin/users/{uid}/credits")
 async def admin_grant(uid: str, body: CreditGrant, request: Request) -> dict:
     _require_origin(request)

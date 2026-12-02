@@ -43,6 +43,7 @@ export async function adminView(root) {
       <section class="admin-invites" aria-label="Demo seats" data-seats></section>
       <section class="admin-invites" aria-label="Who may create an account" data-invites></section>
       <section class="admin-invites" aria-label="Open-door links" data-links></section>
+      <section class="admin-invites" aria-label="Figure checks" data-figures></section>
       <div class="personas-body">
         <div class="personas-lists">
           <label class="sr-only" for="a-q">Search users</label>
@@ -164,6 +165,28 @@ export async function adminView(root) {
       seats = await api.prepareSeats();
     }
     renderSeats();
+  };
+
+  /** The figure check (app/factcheck.py): how often research's numbers were on the pages
+   *  it cited, and the near misses, to spot where grounding drifts. */
+  const loadFigures = async () => {
+    const box = el.querySelector("[data-figures]");
+    const data = await api.adminFigureChecks();
+    const t = data.tally;
+    const total = t.found + t.near + t.unread;
+    setHtml(box, html`
+      <div class="form-card">
+        <h2 class="admin-door">Figure checks</h2>
+        <p class="muted">${total
+          ? `In the last ${data.pods} pods, ${t.found} of ${total} figures from research were on the page it cited, ${t.near} were near misses and ${t.unread} couldn’t be checked (the page wouldn’t open).`
+          : `No figures have been checked yet in the last ${data.pods} pods.`}</p>
+        ${data.misses.length ? html`<ul class="admin-invite-list admin-figures">${data.misses.map((m) => html`
+          <li><span class="col">
+            <span><strong>${(m.missing || []).join(", ")}</strong> · ${m.claim}</span>
+            <span class="faint small">${m.quote ? html`Closest on ${/^https?:\/\//i.test(m.url || "") ? html`<a href="${m.url}" target="_blank" rel="noopener noreferrer nofollow">${m.domain}</a>` : m.domain}: “${m.quote}”` : "No sentence on the pages had it."}</span>
+            <span class="faint small">${m.title || "A pod"}${m.when ? ` · ${fmtAgo(m.when)}` : ""}</span>
+          </span></li>`)}</ul>` : ""}
+      </div>`);
   };
 
   /** The door: open to everyone, or admins plus the invited emails listed here. */
@@ -338,6 +361,6 @@ export async function adminView(root) {
   });
 
   render();
-  await Promise.all([loadSeats().then(() => load()), loadInvites(), loadLinks()]).catch((ex) => toast(ex.message));
+  await Promise.all([loadSeats().then(() => load()), loadInvites(), loadLinks(), loadFigures()]).catch((ex) => toast(ex.message));
   return { unmount() { offHead(); clearTimeout(timer); } };
 }

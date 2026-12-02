@@ -243,6 +243,9 @@
   .ctx-sources { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 6px; font-size: 12px; }
   .ctx-sources a { display: inline-flex; align-items: center; height: 24px; padding: 0 8px; border-radius: 7px; background: var(--surface-2); color: var(--fg-2); text-decoration: none; font-weight: 700; }
   .ctx-sources a:hover { color: var(--fg); }
+  .fig-tally { display: flex; align-items: center; gap: 5px; margin-top: 6px; font-size: 12px; font-weight: 700; color: var(--fg-2); }
+  .fig-tally svg { flex: none; }
+  .fig-tally.miss { color: var(--fg); }
 
   .chapter-cards { display: flex; gap: 10px; overflow-x: auto; padding-bottom: 6px; scrollbar-width: none; }
   .chapter-cards::-webkit-scrollbar { display: none; }

@@ -85,6 +85,14 @@
   .finding .col { gap: 3px; }
   .finding .pill { vertical-align: 1px; }
   .plain { display: flex; flex-direction: column; gap: 6px; padding-left: 18px; list-style: disc; color: var(--fg-2); }
+  .fig-check { display: flex; gap: 6px; align-items: flex-start; font-size: 13px; color: var(--fg-2); line-height: 1.4; }
+  .fig-check svg { flex: none; margin-top: 2px; }
+  .fig-check.ok svg { color: var(--ok, #2e7d4f); }
+  .fig-check.miss { color: var(--fg); }
+  .fig-check a { color: inherit; font-weight: 700; text-underline-offset: 3px; overflow-wrap: anywhere; }
+  .fig-quote { display: block; font-size: 13px; font-style: italic; color: var(--fg-2); border-left: 2px solid var(--line-2); padding-left: 8px; line-height: 1.45; }
+  .sn-figures { display: flex; flex-direction: column; gap: 12px; }
+  .sn-figures li { display: flex; flex-direction: column; gap: 4px; }
   .sources, .sn-sources { display: flex; flex-direction: column; gap: 6px; }
   .sources a, .sn-sources a { font-weight: 700; color: var(--fg); text-underline-offset: 3px; overflow-wrap: anywhere; }
 

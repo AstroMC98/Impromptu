@@ -656,6 +656,8 @@ class ShowRoom:
             },
         }
         fields["listener_timeline"] = timeline_doc(self.listener_timeline)
+        if self.runner.figure_checks:     # what research said, and whether its figures were on the pages
+            fields["figure_checks"] = self.runner.figure_checks[:40]
         for conn in list(self.conns.values()):
             self._save_session(conn, to_end=True)
         self.doc.update(fields)

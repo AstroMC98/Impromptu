@@ -160,5 +160,6 @@ export const api = {
   dropLink: (linkId) => call("DELETE", `/api/admin/links/${id(linkId)}`),
   // demo seats: the printed passes, their sign-in details, and making all the accounts ahead of time
   adminSeats: () => call("GET", "/api/admin/seats"),
+  adminFigureChecks: () => call("GET", "/api/admin/figure-checks"),
   prepareSeats: () => call("POST", "/api/admin/seats/prepare"),
 };

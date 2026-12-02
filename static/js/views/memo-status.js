@@ -2,7 +2,7 @@
 // for the owner to review the outline, or failed. Once it's finished, /show/{id}
 // is an ordinary replay.
 import { api } from "../api.js";
-import { searchSuggestions, webSources } from "../components.js";
+import { figureCheck, searchSuggestions, webSources } from "../components.js";
 import { html, setHtml } from "../html.js";
 import { icon } from "../icons.js";
 import { lengthChip, musicCards } from "../pod-options.js";
@@ -244,7 +244,8 @@ function reviewScreen(root, data) {
       <li><label class="finding">
         <input type="checkbox" data-finding="${f.id}" ${state.excluded.has(f.id) ? "" : "checked"}>
         <span class="col"><span>${f.claim}</span>
-          <span class="faint small">${f.outlet}${f.date ? ` · ${f.date}` : ""}${CONFIDENCE[f.confidence] ? html` · <span class="pill done">${CONFIDENCE[f.confidence]}</span>` : ""}</span></span>
+          <span class="faint small">${f.outlet}${f.date ? ` · ${f.date}` : ""}${CONFIDENCE[f.confidence] ? html` · <span class="pill done">${CONFIDENCE[f.confidence]}</span>` : ""}</span>
+          ${figureCheck(f.check)}</span>
       </label></li>`)}`);
   };
   const renderBeats = () => {

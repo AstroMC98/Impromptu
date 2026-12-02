@@ -300,6 +300,9 @@ async def scenario(checks: dict) -> None:
         checks["demo reset tops up to 30, then adds nothing"] = (r1 == {"credits": 30, "added": 30}
                                                                 and r2 == {"credits": 30, "added": 0})
         checks["non-admin can't grant"] = (await bob_c.post(f"/api/admin/users/{bob['uid']}/credits", json={"amount": 50})).status_code == 403
+        figs = await alice_c.get("/api/admin/figure-checks")
+        checks["admins see the figure checks"] = (figs.status_code == 200 and set(figs.json()["tally"]) == {"found", "near", "unread"}
+                                                  and (await bob_c.get("/api/admin/figure-checks")).status_code == 403)
         r = await alice_c.post(f"/api/admin/users/{alice['uid']}/credits", json={"amount": 100, "note": "demo"})
         checks["admin grants credits"] = r.status_code == 200 and r.json()["credits"] == 100
         checks["free account can't create a draft either"] = (await bob_c.post("/api/shows", json={"request": request(), "live": False})).status_code == 402

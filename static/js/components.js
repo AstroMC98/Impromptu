@@ -630,14 +630,45 @@ function researchFor(store, x) {
   return beat ? `Looked up for “${beat.title}”` : "Looked up by the research desk";
 }
 
-/** Where a lookup's facts came from, and Google's Search Suggestions for it (the
- *  grounding terms ask for them with the result; their HTML runs sandboxed). */
+/** Where a lookup's facts came from, whether its figures are on those pages, and
+ *  Google's Search Suggestions for it (the grounding terms ask for them with the
+ *  result; their HTML runs sandboxed). */
 function researchSources(x) {
-  const sources = (x.sources || []).slice(0, 4);
+  const sources = webSources(x.sources).slice(0, 4);
   return html`
     ${sources.length ? html`<span class="ctx-sources">${sources.map((s) => html`
       <a href="${s.url}" target="_blank" rel="noopener noreferrer nofollow">${s.domain || s.title}</a>`)}</span>` : ""}
+    ${figureTally(x.checks)}
     ${(x.search_suggestions || []).slice(0, 1).map(searchSuggestions)}`;
+}
+
+/** One line on a lookup: how many of its figures were found on the pages it cites. */
+function figureTally(checks) {
+  const n = (s) => (checks || []).filter((c) => c.status === s).length;
+  const found = n("found"), near = n("near"), unread = n("unread");
+  if (!found && !near && !unread) return "";
+  const parts = [];
+  if (found) parts.push(`${found} ${found === 1 ? "figure" : "figures"} found on the pages`);
+  if (near) parts.push(`${near} not found, said without the number`);
+  if (unread) parts.push(`${unread} unconfirmed`);
+  return html`<span class="fig-tally ${near ? "miss" : ""}">${icon(near ? "shield" : "check", 13)}${parts.join(" · ")}</span>`;
+}
+
+/** A finding's figure check (app/factcheck.py): found on the page (with the page's own
+ *  sentence), a near miss, or a page that couldn't be opened. "" when there's no figure. */
+export function figureCheck(check, { quote = true } = {}) {
+  if (!check || !["found", "near", "unread"].includes(check.status)) return "";
+  const link = /^https?:\/\//i.test(check.url || "") ? check.url : "";
+  const where = link ? html`<a href="${link}" target="_blank" rel="noopener noreferrer nofollow">${check.domain || "the page"}</a>`
+    : check.domain || "the page";
+  const said = quote && check.quote ? html`<q class="fig-quote">${check.quote}</q>` : "";
+  if (check.status === "found") {
+    return html`<span class="fig-check ok">${icon("check", 13)}<span>Figure found on ${where}</span></span>${said}`;
+  }
+  if (check.status === "near") {
+    return html`<span class="fig-check miss">${icon("shield", 13)}<span>${(check.missing || []).join(", ") || "The figure"} isn’t on the cited ${check.domain ? html`page (closest: ${where})` : "pages"}. The hosts make the point without the exact number.</span></span>${said}`;
+  }
+  return html`<span class="fig-check">${icon("shield", 13)}<span>Couldn’t open the cited page to check the figure. The hosts say it was reported.</span></span>`;
 }
 
 /** Google's Search Suggestions, exactly as Google sends them (sandboxed, links open in a
@@ -686,9 +717,14 @@ export function showNotes(store) {
   const notes = store.show.show_notes;
   const music = notes?.music || (store.show.music?.label ? `Theme music: ${store.show.music.label}.` : "");
   const sources = webSources(notes?.sources);
+  const checked = (notes?.checks || []).filter((c) => c.status === "found" && c.quote);
   if (!notes?.credit && !sources.length && !music) return "";
   return html`
     ${notes?.credit ? html`<p class="sn-credit">${icon("mic", 16)}<span>${notes.credit}</span></p>` : ""}
+    ${checked.length ? html`
+      <p class="sn-h">Where the numbers come from</p>
+      <ul class="sn-figures">${checked.map((c) => html`
+        <li><span>${c.claim}</span>${figureCheck(c)}</li>`)}</ul>` : ""}
     ${sources.length ? html`
       <p class="sn-h">What the research drew on</p>
       <ul class="sn-sources">${sources.map((src) => html`
